@@ -1,0 +1,14 @@
+{
+  "prefetch": [
+    {
+      "source": "list",
+      "urls": [
+        "/explore/earth",
+        "/explore/missions",
+        "/cosmovision"
+      ],
+      "eagerness": "conservative",
+      "relative_to": "document"
+    }
+  ]
+}
