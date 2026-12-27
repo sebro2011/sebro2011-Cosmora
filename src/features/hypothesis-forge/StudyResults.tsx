@@ -376,7 +376,7 @@ function Advanced({ run }: { run: Investigation }) {
                 <summary>
                   {t('hfLabPairsAvailable')} · {a.pairs.length}
                 </summary>
-                <div className="forge-tablewrap" tabIndex={0}>
+                <div className="forge-tablewrap" tabIndex={0} role="region" aria-label={t('hfLabPairsAvailable')}>
                   <table className="fg-table">
                     <thead>
                       <tr>

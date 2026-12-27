@@ -202,10 +202,15 @@ function betaQuantile(a: number, b: number, p: number): number {
 }
 
 function logGamma(value: number): number {
+  // Lanczos approximation coefficients transcribed from the reference
+  // implementation: they carry more digits than an IEEE double can hold, which is
+  // harmless (the double is the value used) but exactly what the rule reports.
+  /* eslint-disable no-loss-of-precision -- transcribed reference coefficients */
   const coefficients = [
     76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.1208650973866179e-2,
     -0.5395239384953e-5,
   ];
+  /* eslint-enable no-loss-of-precision */
   let y = value;
   const x = value;
   let tmp = x + 5.5;
@@ -215,6 +220,7 @@ function logGamma(value: number): number {
     y += 1;
     ser += coefficient / y;
   }
+  /* eslint-disable-next-line no-loss-of-precision -- sqrt(2π) to double precision */
   return -tmp + Math.log((2.5066282746310005 * ser) / x);
 }
 

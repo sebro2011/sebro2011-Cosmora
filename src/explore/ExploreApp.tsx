@@ -275,7 +275,7 @@ export default function ExploreApp({ tab, onSelectTab, onExitToWorkspace, onOpen
       window.removeEventListener('touchstart', onStart);
       window.removeEventListener('touchend', onEnd);
     };
-  }, [activeTab]);
+  }, [activeTab, handleTabSwitch]);
 
   /* ------------------------------------------------------ page metadata */
 

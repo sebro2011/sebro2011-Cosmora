@@ -85,3 +85,55 @@ test('the repository root holds no stray reports', () => {
     assert.match(readFileSync(relocated, 'utf8').slice(0, 400), /Moved\./, 'a moved report must say so');
   }
 });
+
+/* ------------------------------------------------- tests that actually run */
+
+test('every scripts/test-*.mjs is reachable from an npm script', () => {
+  // The audit found 20 test files that no script referenced: two of them had
+  // already rotted (a translated aria-label selector, a static import of a
+  // package that is not a dependency), and none of them ran in CI. A file named
+  // `test-*` that nothing runs is worse than no file: it looks like coverage.
+  const scripts = Object.entries(pkg.scripts ?? {})
+    .map(([, command]) => command)
+    .join('\n');
+  const orphans = readdirSync('scripts')
+    .filter((name) => /^test-.*\.mjs$/.test(name))
+    .filter((name) => !scripts.includes(`scripts/${name}`));
+  assert.deepEqual(orphans, [], `these test files are run by nothing: ${orphans.join(', ')}`);
+});
+
+test('every file an npm script references exists', () => {
+  const missing = [];
+  for (const [name, command] of Object.entries(pkg.scripts ?? {})) {
+    for (const match of command.matchAll(/(?:scripts|server|src)\/[\w./-]+\.(?:mjs|js|ts|tsx)/g)) {
+      if (!existsSync(match[0])) missing.push(`${name}: ${match[0]}`);
+    }
+  }
+  assert.deepEqual(missing, [], `npm scripts point at files that do not exist: ${missing.join(', ')}`);
+});
+
+test('the full test chain reaches every suite, directly or through another script', () => {
+  // Composite scripts (`test:workspace` → `test:life` → …) mean a flat grep would
+  // either miss suites or demand duplicates. Resolve the graph from `npm test`.
+  const scripts = pkg.scripts ?? {};
+  const manual = new Set([
+    // Deliberate manual runs: they need a built server, a browser, or a live
+    // analysis report. Documented in docs/TEST_RESULTS.md.
+    'test:v4:browser',
+    'test:e2e',
+    'test:earth-smoke',
+    'test:stats-calibration',
+    'smoke:space-ui',
+  ]);
+  const reached = new Set();
+  const visit = (name) => {
+    if (reached.has(name) || !scripts[name]) return;
+    reached.add(name);
+    for (const match of scripts[name].matchAll(/npm run ([\w:.-]+)/g)) visit(match[1]);
+  };
+  visit('test');
+
+  const suites = Object.keys(scripts).filter((name) => /^test:/.test(name) && name !== 'test');
+  const unreached = suites.filter((name) => !manual.has(name) && !reached.has(name));
+  assert.deepEqual(unreached, [], `suites exist but npm test never reaches them: ${unreached.join(', ')}`);
+});

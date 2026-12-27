@@ -333,6 +333,8 @@ export function ResearchWorkspace() {
           {visible.length === 0 ? <p className="fr-nav__empty">{t('frNoProjects')}</p> : null}
         </aside>
 
+        {/* ARIA window splitter: focusable, arrow-key resizable, pointer draggable. */}
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- window splitter pattern */}
         <div
           className="fr-resizer"
           role="separator"
@@ -361,7 +363,7 @@ export function ResearchWorkspace() {
             </div>
           ) : (
             <>
-              <div className="fr-tabs" role="tablist" aria-label={t('frTitle')} ref={tablistRef} onKeyDown={onTabKeyDown}>
+              <div className="fr-tabs" role="tablist" aria-label={t('frTitle')} ref={tablistRef} tabIndex={-1} onKeyDown={onTabKeyDown}>
                 {TABS.map((entry) => (
                   <button
                     key={entry}

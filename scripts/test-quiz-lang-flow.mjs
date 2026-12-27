@@ -74,12 +74,14 @@ await sleep(300);
 assert.equal(i18n.language.slice(0, 2), 'si', 'i18next switched to si');
 
 // Open the Explore group and navigate to the quiz destination
-const exploreGroup = [...container.querySelectorAll('nav[aria-label="Primary"] button[aria-haspopup="menu"]')]
+// `data-nav` is the stable hook: the accessible label is translated, and this
+// very test switches language before selecting the menu.
+const exploreGroup = [...container.querySelectorAll('nav[data-nav="primary"] button[aria-haspopup="menu"]')]
   .find((b) => (b.textContent || '').includes('ගවේෂණය'));
 assert.ok(exploreGroup, 'Explore group menu rendered in Sinhala');
 click(exploreGroup);
 await sleep(200);
-const quizItem = [...container.querySelectorAll('nav[aria-label="Primary"] button[role="menuitem"]')]
+const quizItem = [...container.querySelectorAll('nav[data-nav="primary"] button[role="menuitem"]')]
   .find((b) => (b.textContent || '').includes('අභ්‍යවකාශ දැනුම'));
 assert.ok(quizItem, 'quiz menu item rendered in Sinhala');
 click(quizItem);

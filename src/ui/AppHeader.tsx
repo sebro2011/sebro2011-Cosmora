@@ -145,7 +145,9 @@ export default function AppHeader({
         ) : null}
 
         {/* Desktop navigation ---------------------------------------------- */}
-        <nav className="cosmora-nav" aria-label={t('navPrimary')}>
+        {/* `data-nav` is a stable hook for tests and extensions: the accessible
+            label is translated, so a selector may never hard-code it. */}
+        <nav className="cosmora-nav" aria-label={t('navPrimary')} data-nav="primary">
           <button
             type="button"
             onClick={() => go('home')}

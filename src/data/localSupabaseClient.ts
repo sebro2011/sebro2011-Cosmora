@@ -1,10 +1,35 @@
 /**
- * Local storage–backed Supabase-compatible client.
+ * Local storage–backed Supabase-compatible client (device mode).
  *
  * Replaces remote Supabase calls so Nova Workspace authentication, profiles,
  * conversations, messages, projects, documents, revisions, tasks, knowledge
  * files, search, export/delete, and community data all persist locally in
  * `localStorage` with zero external network dependency.
+ *
+ * ## The supported PostgREST subset
+ *
+ * Queries: `select(columns, {count, head})`, `insert`, `upsert(onConflict)`,
+ * `update`, `delete`; filters `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`,
+ * `is`, `like`, `ilike`, `or`; modifiers `order(column, {ascending, nullsFirst})`,
+ * `range(from, to)`, `limit(n)`, `single`, `maybeSingle`; plus `rpc(fn, args)`
+ * for the two functions the app actually calls.
+ *
+ * Comparison semantics follow the server, because a difference here surfaces as
+ * "works on the device, wrong in the cloud":
+ *  - every value filter is compared *after* a cast, so `eq('id', 5)` matches the
+ *    string `'5'` (PostgREST casts to the column type; JavaScript `===` does not);
+ *  - `is('col', null)` is a real SQL `IS NULL` test (`null` and `undefined` are
+ *    both missing); `is('col', false)` compares the boolean;
+ *  - `order` defaults to NULLS LAST ascending and NULLS FIRST descending, which
+ *    is what PostgREST emits, and honours an explicit `nullsFirst`;
+ *  - `count` is the filtered total before `limit`/`range`;
+ *  - `head: true` returns `data: null` with the count, like the server.
+ *
+ * Deliberate approximations (documented, not accidental): no type coercion for
+ * `order` on mixed types, no `not`/`match`/`filter` operators, no nested
+ * relation selects, no transactions, and `upsert` conflict resolution uses the
+ * columns you name rather than a database unique constraint. Anything outside
+ * the subset returns empty data instead of guessing.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -232,6 +257,46 @@ function matchLike(value: unknown, pattern: string, caseInsensitive: boolean): b
   return new RegExp(`^${escaped}$`, caseInsensitive ? 'i' : '').test(value);
 }
 
+/**
+ * PostgREST compares after casting to the column's SQL type. The browser has no
+ * column types, so compare value-wise: numbers and booleans are compared with
+ * their canonical spelling, which makes `eq('score', '7')` and `eq('score', 7)`
+ * agree — the thing a `===` check got wrong.
+ */
+export function castEquals(rowValue: unknown, target: unknown): boolean {
+  if (rowValue === target) return true;
+  if (rowValue === null || rowValue === undefined) return false;
+  if (target === null || target === undefined) return false;
+  if (typeof rowValue === 'number' || typeof target === 'number') {
+    const left = Number(rowValue);
+    const right = Number(target);
+    if (Number.isFinite(left) && Number.isFinite(right)) return left === right;
+    return false;
+  }
+  if (typeof rowValue === 'boolean' || typeof target === 'boolean') {
+    return String(rowValue) === String(target);
+  }
+  if (typeof rowValue === 'object' || typeof target === 'object') return false;
+  return String(rowValue) === String(target);
+}
+
+function isNullValue(value: unknown): boolean {
+  return value === null || value === undefined;
+}
+
+/**
+ * Ordering without column types: numbers compare numerically, booleans as
+ * false < true, everything else as text. Postgres would reject a mixed-type
+ * comparison; here it is only reached when the stored data is already mixed.
+ */
+function compareValues(left: unknown, right: unknown): number {
+  if (typeof left === 'number' && typeof right === 'number') return left < right ? -1 : left > right ? 1 : 0;
+  if (typeof left === 'boolean' && typeof right === 'boolean') return Number(left) - Number(right);
+  const a = String(left);
+  const b = String(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function evalOrExpr(row: Row, expr: string): boolean {
   const parts = expr.split(',').map((s) => s.trim()).filter(Boolean);
   return parts.some((part) => {
@@ -245,11 +310,18 @@ function evalOrExpr(row: Row, expr: string): boolean {
     const val = rest.slice(secondDot + 1);
     const rowVal = row[col];
     switch (op) {
-      case 'eq': return String(rowVal ?? '') === val;
-      case 'neq': return String(rowVal ?? '') !== val;
+      case 'eq': return castEquals(rowVal, val);
+      case 'neq': return !castEquals(rowVal, val);
       case 'ilike': return matchLike(rowVal, val, true);
       case 'like': return matchLike(rowVal, val, false);
-      case 'is': return val === 'null' ? rowVal == null : val === 'true' ? rowVal === true : val === 'false' ? rowVal === false : false;
+      case 'is':
+        return val === 'null'
+          ? isNullValue(rowVal)
+          : val === 'true'
+            ? castEquals(rowVal, true)
+            : val === 'false'
+              ? castEquals(rowVal, false)
+              : false;
       default: return false;
     }
   });
@@ -263,12 +335,13 @@ class LocalQueryBuilder {
   private updatePatch: Row = {};
   private onConflictCols: string[] = ['id'];
   private filters: Array<(row: Row) => boolean> = [];
-  private orders: Array<{ col: string; ascending: boolean }> = [];
+  private orders: Array<{ col: string; ascending: boolean; nullsFirst: boolean }> = [];
   private limitCount: number | null = null;
   private rangeBounds: [number, number] | null = null;
   private wantSingle = false;
   private wantMaybeSingle = false;
   private wantCount = false;
+  private wantHead = false;
 
   /**
    * `undefined` → not a community table; a string → that owner; `null` → signed
@@ -281,6 +354,7 @@ class LocalQueryBuilder {
 
   select(_columns?: string, opts?: { count?: string; head?: boolean }): this {
     if (opts?.count) this.wantCount = true;
+    if (opts?.head) this.wantHead = true;
     return this;
   }
 
@@ -311,12 +385,12 @@ class LocalQueryBuilder {
   }
 
   eq(col: string, val: unknown): this {
-    this.filters.push((row) => row[col] === val);
+    this.filters.push((row) => castEquals(row[col], val));
     return this;
   }
 
   neq(col: string, val: unknown): this {
-    this.filters.push((row) => row[col] !== val);
+    this.filters.push((row) => !castEquals(row[col], val));
     return this;
   }
 
@@ -341,13 +415,12 @@ class LocalQueryBuilder {
   }
 
   in(col: string, vals: unknown[]): this {
-    const set = new Set(vals);
-    this.filters.push((row) => set.has(row[col]));
+    this.filters.push((row) => vals.some((value) => castEquals(row[col], value)));
     return this;
   }
 
   is(col: string, val: unknown): this {
-    this.filters.push((row) => (val === null ? row[col] == null : row[col] === val));
+    this.filters.push((row) => (val === null ? isNullValue(row[col]) : castEquals(row[col], val)));
     return this;
   }
 
@@ -367,7 +440,12 @@ class LocalQueryBuilder {
   }
 
   order(col: string, opts?: { ascending?: boolean; nullsFirst?: boolean }): this {
-    this.orders.push({ col, ascending: opts?.ascending ?? true });
+    const ascending = opts?.ascending ?? true;
+    // PostgREST sends NULLS LAST for ascending and NULLS FIRST for descending
+    // unless asked otherwise; ignoring `nullsFirst` made two identical screens
+    // disagree about row order.
+    const nullsFirst = opts?.nullsFirst ?? !ascending;
+    this.orders.push({ col, ascending, nullsFirst });
     return this;
   }
 
@@ -399,14 +477,17 @@ class LocalQueryBuilder {
   private applyOrder(rows: Row[]): Row[] {
     if (this.orders.length === 0) return rows;
     return [...rows].sort((a, b) => {
-      for (const { col, ascending } of this.orders) {
+      for (const { col, ascending, nullsFirst } of this.orders) {
         const av = a[col];
         const bv = b[col];
         if (av === bv) continue;
-        if (av == null) return ascending ? 1 : -1;
-        if (bv == null) return ascending ? -1 : 1;
-        if (av < bv) return ascending ? -1 : 1;
-        if (av > bv) return ascending ? 1 : -1;
+        if (isNullValue(av) || isNullValue(bv)) {
+          if (isNullValue(av) && isNullValue(bv)) continue;
+          const missing = isNullValue(av) ? -1 : 1;
+          return nullsFirst ? missing : -missing;
+        }
+        const cmp = compareValues(av, bv);
+        if (cmp !== 0) return ascending ? cmp : -cmp;
       }
       return 0;
     });
@@ -522,6 +603,8 @@ class LocalQueryBuilder {
   }
 
   private shape(rows: Row[], count: number | null) {
+    // `head: true` asks for the count only; PostgREST answers with data: null.
+    if (this.wantHead) return { data: null, error: null, count };
     if (this.wantSingle) {
       if (rows.length === 0) {
         return { data: null, error: { message: 'Row not found', code: 'PGRST116' }, count };

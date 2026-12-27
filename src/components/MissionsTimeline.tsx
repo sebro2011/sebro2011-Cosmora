@@ -53,7 +53,7 @@ export const MissionsTimeline: React.FC<MissionsTimelineProps> = React.memo(({ l
       setSelectedMissionId(initialMissionId);
       setActiveStepIndex(0);
     }
-  }, [initialMissionId]);
+  }, [initialMissionId, selectedMissionId]);
 
   // Ultra-fast millisecond auto-search pipeline
   const { filteredMissions, executionDuration } = useMemo(() => {

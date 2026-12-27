@@ -388,7 +388,7 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
       lastSyncedAt:
         summary.pushed > 0 ? new Date().toISOString() : current.lastSyncedAt,
     }));
-  }, [outbox, user?.id]);
+  }, [outbox, refreshPending, user?.id]);
   flushRef.current = flush;
 
   useEffect(() => {

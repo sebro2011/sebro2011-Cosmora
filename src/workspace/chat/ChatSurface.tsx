@@ -413,8 +413,7 @@ export default function ChatSurface() {
         // Device mode (and any local-shim token) answers from the on-device
         // engine. In cloud mode the access token is a Supabase JWT, and the
         // server verifies it — which is the only way the provider path runs.
-        const onDevice =
-          deviceOnly || !client || isDeviceClient(client) || accessToken?.startsWith('local-access-');
+        const onDevice = deviceOnly || isDeviceClient(client) || accessToken?.startsWith('local-access-');
         if (onDevice) await ensureLocale(guideLanguage(query, locale));
         const result = onDevice
           ? deviceScienceReply(history, locale, (key, lng) => i18n.t(key, { lng }), savedEvidence)
@@ -571,7 +570,7 @@ export default function ChatSurface() {
       setNasaQuery('');
       await requestReply(history, targetId, level, text, useSavedSources, nasaQuery.trim());
     },
-    [draft, sending, thinking, unavailable, conversationId, conversations, thread, requestReply, includeSavedSources, nasaQuery, useLiveResearch],
+    [draft, sending, thinking, unavailable, conversationId, conversations, thread, requestReply, includeSavedSources, nasaQuery],
   );
 
   /**
@@ -598,7 +597,7 @@ export default function ChatSurface() {
     const nasaTerms = nasaQuery.trim();
     setNasaQuery('');
     await requestReply(history, conversationId, thinking, lastUser.content, includeSavedSources, nasaTerms);
-  }, [sending, conversationId, thread, requestReply, thinking, includeSavedSources, nasaQuery, useLiveResearch]);
+  }, [sending, conversationId, thread, requestReply, thinking, includeSavedSources, nasaQuery]);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -865,6 +864,9 @@ export default function ChatSurface() {
                         }}
                       >
                         <input
+                          // Focus is the point of this field: it only appears
+                          // after the person chose "rename".
+                          // eslint-disable-next-line jsx-a11y/no-autofocus -- the field exists only to be typed into
                           autoFocus
                           value={renameDraft}
                           onChange={(event) => setRenameDraft(event.target.value)}

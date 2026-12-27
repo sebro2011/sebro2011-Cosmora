@@ -121,9 +121,14 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
   return (
+    /* eslint-disable-next-line jsx-a11y/click-events-have-key-events -- backdrop dismissal; the close button is the keyboard path */
     <dialog ref={ref} className="ss-dialog" aria-labelledby="ss-dialog-title" onClose={onClose}
       onClick={(event) => { if (event.target === event.currentTarget) ref.current?.close(); }}>
-      <div className="ss-dialog-header"><h2 id="ss-dialog-title">{title}</h2><button type="button" className="ss-icon-button" onClick={() => ref.current?.close()} aria-label={t('sfClose')} autoFocus><X size={19} aria-hidden="true" /></button></div>
+      <div className="ss-dialog-header"><h2 id="ss-dialog-title">{title}</h2><button type="button" className="ss-icon-button" onClick={() => ref.current?.close()} aria-label={t('sfClose')}
+        // The dialog opens with focus on its close control: that is the focus
+        // management showModal() expects.
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- dialog focus management
+        autoFocus><X size={19} aria-hidden="true" /></button></div>
       <div className="ss-dialog-body">{children}</div>
     </dialog>
   );
@@ -234,6 +239,9 @@ function UploadDialog({ community, onClose, onSubmitted }: { community: Communit
 function MyDialog({ community, onClose }: { community: Community; onClose: () => void }) {
   const { t } = useTranslation();
   const [error, setError] = useState(false);
+  // Opens with a fresh read; re-running on every `community` identity change
+  // would loop, because the hook recreates that object on each render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- open-once dialog fetch
   useEffect(() => { void community.refresh().catch(() => setError(true)); }, []);
   return <Dialog title={t('sfMyTitle')} onClose={onClose}>
     {error && <p role="alert" className="ss-form-message is-error">{t('sfGenericError')}</p>}
@@ -247,6 +255,7 @@ function ModerationDialog({ community, onClose, onUpdated }: { community: Commun
   const [data, setData] = useState<Moderation | null>(null); const [error, setError] = useState('');
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
   const load = async () => { const result = await community.request<{ pending?: unknown; approved?: unknown; reports?: unknown }>('/moderation'); setData({ pending: Array.isArray(result.pending) ? result.pending : [], approved: Array.isArray(result.approved) ? result.approved : [], reports: Array.isArray(result.reports) ? result.reports : [] }); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- open-once dialog fetch
   useEffect(() => { void load().catch((failure) => setError(errorKey(failure))); }, []);
   const act = async (id: string, action: 'approve' | 'reject' | 'takedown') => {
     setBusy(true); setError(''); setMessage('');

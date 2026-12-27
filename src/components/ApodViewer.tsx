@@ -195,7 +195,9 @@ export const ApodViewer: React.FC<ApodViewerProps> = React.memo(({ lang, onOpenE
   const saved = apod ? isApodSaved(apod.date) : false;
   const playback = React.useMemo(
     () => resolveApodPlayback(apod ?? {}),
-    [apod?.url, apod?.hdurl, apod?.thumbnail_url, apod?.media_type],
+    // The resolver reads more than the four URL fields (media type, title for
+    // the caption), so the record itself is the honest dependency.
+    [apod],
   );
   // Standard resolution first unless HD was asked for; the browser still falls
   // through the list when a URL 404s.
@@ -360,6 +362,9 @@ export const ApodViewer: React.FC<ApodViewerProps> = React.memo(({ lang, onOpenE
                     />
                   </div>
                 ) : playback.kind === 'video' ? (
+                  // NASA's APOD video archive ships no caption tracks; the title is
+                  // exposed through the surrounding figure, so the media is named.
+                  // eslint-disable-next-line jsx-a11y/media-has-caption -- no caption track exists upstream
                   <video
                     src={mediaSrc}
                     poster={playback.poster}
@@ -520,6 +525,9 @@ export const ApodViewer: React.FC<ApodViewerProps> = React.memo(({ lang, onOpenE
 
       {/* Full-resolution lightbox ------------------------------------------- */}
       {hdOpen && apod && (
+        // Backdrop click closes the lightbox; Escape is the keyboard path and
+        // the close control is a real button.
+        // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- backdrop dismissal, Escape is the keyboard path
         <div
           ref={lightboxRef}
           role="dialog"
@@ -529,7 +537,13 @@ export const ApodViewer: React.FC<ApodViewerProps> = React.memo(({ lang, onOpenE
           className="lg-backdrop fixed inset-0 z-[var(--lg-z-modal)] flex items-center justify-center bg-void/95 p-4 glass-inset"
           onClick={() => setHdOpen(false)}
         >
-          <div className="relative max-h-[92vh] w-full max-w-[95vw]" onClick={(event) => event.stopPropagation()}>
+          {/* Guards the backdrop's click-to-close so a click on the image itself
+              does not dismiss the lightbox. Keyboard users get Escape. */}
+          {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- click-through guard */}
+          <div
+            className="relative max-h-[92vh] w-full max-w-[95vw]"
+            onClick={(event) => event.stopPropagation()}
+          >
             <img
               src={lightboxSrc}
               alt={apod.title}

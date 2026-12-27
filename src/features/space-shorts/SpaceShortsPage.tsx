@@ -201,6 +201,9 @@ function ShortsFeed({ items, index, setIndex, playerOpen, setPlayerOpen }: { ite
   const date = publishedDate(video.publishedAt, i18n.language);
   const duration = formatDuration(video.durationSeconds);
   return (
+    // The short panel is a composite: it takes focus once and routes arrow keys
+    // to the feed, so the tab stop and the handler are both required.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- composite feed keyboard model
     <div
       className="ss-short-panel"
       role="region"
@@ -437,7 +440,10 @@ export default function SpaceShortsPage() {
         {!loading && error && <div className="ss-empty" role="alert"><Info size={24} aria-hidden="true" /><p>{error === 'rate-limit' ? t('ssRateError') : error === 'network' ? t('ssTimeout') : tab === 'community' ? (community.configuration === 'disabled' ? t('sfCommunityUnavailable') : t('sfCommunityFeedUnavailable')) : t('ssError')}</p><button className="ss-secondary-action" type="button" onClick={() => setRetry((value) => value + 1)}>{t('ssRetry')}</button></div>}
         {!loading && !error && data && !items.length && <div className="ss-empty" role="status"><Search size={24} aria-hidden="true" /><h3>{t(tab === 'community' ? 'sfCommunityEmpty' : 'ssEmpty')}</h3><p>{t(tab === 'community' ? 'sfCommunityEmptyBody' : 'ssEmptyBody')}</p></div>}
         {!loading && !error && tab === 'shorts' && items.length > 0 && <div ref={shortPanel}><ShortsFeed items={items} index={index} setIndex={setIndex} playerOpen={shortPlayerOpen} setPlayerOpen={setShortPlayerOpen} /></div>}
-        {!loading && !error && tab !== 'shorts' && selected && <div className="ss-gallery-player" ref={galleryPlayer}
+        {!loading && !error && tab !== 'shorts' && selected && (
+        // Escape closes the gallery player.
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the gallery player
+        <div className="ss-gallery-player" ref={galleryPlayer}
           tabIndex={-1} role="region" aria-label={selected.title} data-theater={theater && !selected.portraitVerified}
           onKeyDown={event => {
             if (event.key === 'Escape' && !event.defaultPrevented && !document.fullscreenElement) closeGallery();
@@ -462,7 +468,8 @@ export default function SpaceShortsPage() {
               {related.length > 0 && <div className="ss-related"><h4>{t('sfRelated')}</h4>{related.map((video) => <button key={video.id} type="button" onClick={() => setSelected(video)}><Thumbnail video={video} /><span>{video.title}<small>{video.channelTitle || t('ssPublisherUnknown')}</small></span><ChevronRight size={15} aria-hidden="true" /></button>)}</div>}
             </div>
           </div>
-        </div>}
+        </div>
+        )}
         {!loading && !error && items.length > 0 && <div className={`ss-video-grid ${tab === 'shorts' ? 'ss-shorts-grid' : ''}`}>{items.map((video, itemIndex) => <VideoCard key={video.id} video={video} onSelect={() => { if (tab === 'shorts') { setIndex(itemIndex); setShortPlayerOpen(true); scrollToShort(); } else { lastCard.current = document.activeElement as HTMLElement | null; setSelected(video); } }} />)}</div>}
         {moreError && <p className="ss-more-error" role="alert">{moreError === 'rate-limit' ? t('ssRateError') : t('ssMoreError')}</p>}
         {!loading && !error && data && <div className="ss-results-footer"><span>{t('ssShowing', { count: items.length })}</span>{data.nextPageToken && <button type="button" className="ss-secondary-action" disabled={loadingMore} onClick={loadMore}>{loadingMore ? t('ssLoadingMore') : t('ssLoadMore')} <ChevronRight size={15} aria-hidden="true" /></button>}</div>}

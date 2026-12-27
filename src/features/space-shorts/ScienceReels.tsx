@@ -78,6 +78,9 @@ export default function ScienceReels({ category, query }: {
     if (el.paused) play(el); else el.pause();
   };
   const hasMore = playlist.length > 1;
+  // The reel is a composite: arrow keys move between reels while focus may sit on
+  // any child control (the player, the playlist select).
+  // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- composite widget keyboard model
   return <section className="reel" aria-label={t('ssShorts')} onKeyDown={e => {
     if (e.target === video.current || e.target instanceof HTMLSelectElement || !hasMore) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {

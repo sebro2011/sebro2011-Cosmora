@@ -46,7 +46,11 @@ const UNIT_TABLE: UnitDefinition[] = [
   { symbol: 'mm', dimension: 'length', factor: 0.001 },
   { symbol: 'au', dimension: 'length', factor: 1.495978707e11 },
   { symbol: 'ly', dimension: 'length', factor: 9.4607304725808e15 },
+  // The parsec is 648000/π AU. The literal carries more digits than a double can
+  // hold, so JavaScript rounds it — the rounded value is the one used everywhere.
+  /* eslint-disable no-loss-of-precision -- transcribed IAU values */
   { symbol: 'pc', dimension: 'length', factor: 3.0856775814913673e16 },
+  /* eslint-enable no-loss-of-precision */
   { symbol: 'R_sun', dimension: 'length', factor: 6.957e8 },
   { symbol: 'R_earth', dimension: 'length', factor: 6.371e6 },
   // mass

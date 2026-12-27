@@ -25,11 +25,13 @@ function OrbitMap({ result, index, focus }: { result: Result; index: number; foc
   const cos = Math.cos((tilt * Math.PI) / 180),
     sin = Math.sin((tilt * Math.PI) / 180);
   const scale = useMemo(() => 205 / Math.max(1, ...run.positions_m[0].map(norm3)), [run]) * zoom;
-  const xy = ([x, y, z]: Vec3) => [380 + x * scale, 245 - (y * cos + z * sin) * scale];
-  const paths = useMemo(
-    () => run.bodyIds.map((_, j) => run.positions_m.map((row) => xy(row[j]).join(',')).join(' ')),
-    [run, scale, tilt],
-  );
+  const xy = ([x, y, z]: Vec3): [number, number] => [380 + x * scale, 245 - (y * cos + z * sin) * scale];
+  const paths = useMemo(() => {
+    // Projected here from `scale`/`tilt` (both in the dependency list) instead of
+    // through the `xy` closure, which is a new function on every render.
+    const project = ([x, y, z]: Vec3) => [380 + x * scale, 245 - (y * cos + z * sin) * scale];
+    return run.bodyIds.map((_, j) => run.positions_m.map((row) => project(row[j] as Vec3).join(',')).join(' '));
+  }, [run, scale, cos, sin]);
   return (
     <>
       <div className="bx-space">
@@ -263,8 +265,11 @@ export default function Universe({ result, save }: { result?: Result; save: (r: 
     }
   }
   useEffect(() => {
+    // Mount-only on purpose: this starts the first simulation once and terminates
+    // the worker on unmount. `start`/`draft` are read at mount, not subscribed to.
     if (!result) start(draft);
     return () => worker.current?.terminate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only bootstrap
   }, []);
   const run = result?.run,
     last = (run?.t_s.length ?? 1) - 1;

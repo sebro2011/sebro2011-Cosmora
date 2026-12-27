@@ -199,6 +199,10 @@ function NewsVideoFrame({ video, title }: { video: NewsVideo; title: string }) {
           allowFullScreen
         />
       ) : (
+        // Provider-supplied third-party clips arrive without caption tracks, and
+        // the app must not claim captions it does not have. The ARIA label names
+        // the clip so the media is still identifiable without seeing it.
+        // eslint-disable-next-line jsx-a11y/media-has-caption -- third-party clips ship no caption track
         <video src={video.url} aria-label={title} controls autoPlay playsInline preload="metadata" onError={() => setFailed(true)} />
       )}
     </div>

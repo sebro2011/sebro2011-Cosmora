@@ -297,7 +297,7 @@ export default function Telescope() {
               })}
               <circle cx="360" cy="230" r="14" fill="none" stroke="#ffd391" strokeWidth="2" />
               <text x="24" y="34" fill="#b3eafe" fontSize="15">
-                N ↑　E ←
+                N ↑   E ←
               </text>
             </svg>
           )}

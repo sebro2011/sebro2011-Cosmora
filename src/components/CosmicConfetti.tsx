@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface Particle {
@@ -48,6 +48,9 @@ export const CosmicConfetti: React.FC<CosmicConfettiProps> = ({
 }) => {
   const [particles, setParticles] = useState<Particle[]>([]);
   const [active, setActive] = useState<boolean>(false);
+  // Latest callback without re-running the burst when a parent re-renders.
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   useEffect(() => {
     if (!triggerKey) return;
@@ -77,9 +80,12 @@ export const CosmicConfetti: React.FC<CosmicConfettiProps> = ({
     setParticles(newParticles);
     setActive(true);
 
+    // A parent that passes an inline callback would otherwise restart the whole
+    // burst on every render; the ref keeps the latest callback without re-running
+    // the effect.
     const timer = setTimeout(() => {
       setActive(false);
-      onComplete?.();
+      onCompleteRef.current?.();
     }, 2200);
 
     return () => clearTimeout(timer);

@@ -120,7 +120,12 @@ export function TimeSeriesChart({
   const [selected, setSelected] = useState<string[]>(initial.length > 0 ? initial.slice(0, 2) : options.slice(0, 1).map((option) => option.id));
 
   const chosen = options.filter((option) => selected.includes(option.id));
-  const rows = useMemo(() => buildRows(chosen), [options, selected]);
+  // Derive the selection inside the memo: `chosen` is a fresh array on every
+  // render, so listing it as a dependency would memoise nothing.
+  const rows = useMemo(
+    () => buildRows(options.filter((option) => selected.includes(option.id))),
+    [options, selected],
+  );
 
   const toggle = (id: string) => {
     setSelected((current) => {

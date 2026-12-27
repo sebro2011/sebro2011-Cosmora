@@ -158,6 +158,9 @@ export default function RealityLabSurface() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // `treeVersion` is a deliberate cache-buster: the lab mutates its tree in
+  // place, so `lab` keeps the same identity while its contents change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- cache-busting version counter
   const nodes = useMemo<ScenarioNode[]>(() => (lab ? lab.tree.list() : []), [lab, treeVersion]);
   const bodyOptions = useMemo(() => (lab ? lab.baseline.bodies.map((b) => b.id) : []), [lab]);
 
@@ -830,6 +833,9 @@ function NovaExplanationPanel({
       alive = false;
     };
   }, [lang]);
+  // `bundleVersion` is bumped after a locale bundle loads; same cache-busting
+  // pattern as above.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- cache-busting version counter
   const fixed = useMemo(() => i18n.getFixedT(lang), [i18n, lang, bundleVersion]);
   const explanation: Explanation = useMemo(() => {
     const run = explainOutcome(outcome, scenarioName);
