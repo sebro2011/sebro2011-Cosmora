@@ -1,5 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Suspense, useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Orbit,
@@ -10,6 +9,23 @@ import {
   Sun,
   Moon,
   LayoutGrid,
+  Gauge,
+  History,
+  Sparkles,
+  CircleDot,
+  Flame,
+  Rocket,
+  CloudSun,
+  Satellite,
+  Waves,
+  AudioWaveform,
+  UsersRound,
+  Search,
+  X,
+  SlidersHorizontal,
+  Leaf,
+  FlaskConical,
+  type LucideIcon,
 } from 'lucide-react';
 import { lazyWithRetry } from '../../lib/lazyWithRetry';
 import { useDevicePerformance } from '../../hooks/useDevicePerformance';
@@ -18,6 +34,7 @@ import type { AppLanguage } from '../../i18n';
 import type { Result } from './universe';
 import { registerUnsavedDraft, clearUnsavedDraft } from '../../lib/pwaUpdate';
 import { landing } from './colony';
+import { LABS, LAB_CATEGORIES, filterLabs, labCopy, type LabDefinition, type LabFilter } from './labCatalog';
 import './labs.css';
 
 const Universe = lazyWithRetry(() => import('./Universe'));
@@ -31,47 +48,83 @@ const GravityLab = lazyWithRetry(() => import('./GravityLab'));
 const EclipseLab = lazyWithRetry(() => import('./EclipseLab'));
 const More = lazyWithRetry(() => import('./MoreLabs'));
 
-const labs = [
-  ['universe', 'Universe X', 'Universe Sandbox · N-body dynamics', Orbit],
-  ['black-hole', 'Black holes', 'Black Hole Simulator · relativity', Eclipse],
-  ['telescope', 'Telescope', 'Virtual Telescope · survey atlas', Scope],
-  ['nova', 'NOVA Scientist', 'Local analysis & research', BrainCircuit],
-  ['mars', 'Mars Colony', 'Colony builder · survival model', Blocks],
-  ['eclipses', 'Lunar eclipses', 'Moon · Earth’s shadow · Sri Lanka'],
-  ['gravity', 'Gravity Lab', 'Compare a jump on Earth and another world'],
-  ['time', 'Cosmic Time Machine', 'Expansion history'],
-  ['galaxy', 'Galaxy Explorer', 'Mass & rotation'],
-  ['planet', 'Exoplanet Creator', 'Surface gravity & radiation'],
-  ['impact', 'Asteroid Impact Simulator', 'Kinetic energy'],
-  ['mission', 'Mission Control Center', 'Historical mission sequences'],
-  ['weather', 'Space Weather Center', 'NOAA observations & scenarios'],
-  ['training', 'Virtual Astronaut Training', 'Docking simulator'],
-  ['waves', 'Gravitational Wave Lab', 'Binary inspiral'],
-  ['sound', 'Cosmic Sound Lab', 'Orbital sonification'],
-  ['community', 'Research Community', 'Research notes & science groups'],
-] as const;
-function current() {
-  return labs.find((item) => item[0] === window.location.hash.slice(1)) ?? labs[0];
+const labIcons: Record<string, LucideIcon> = {
+  universe: Orbit,
+  'black-hole': Eclipse,
+  telescope: Scope,
+  nova: BrainCircuit,
+  mars: Blocks,
+  eclipses: Moon,
+  gravity: Gauge,
+  time: History,
+  galaxy: Sparkles,
+  planet: CircleDot,
+  impact: Flame,
+  mission: Rocket,
+  weather: CloudSun,
+  training: Satellite,
+  waves: Waves,
+  sound: AudioWaveform,
+  community: UsersRound,
+};
+
+function current(): LabDefinition {
+  return LABS.find((lab) => lab.slug === window.location.hash.slice(1)) ?? LABS[0];
+}
+
+function categoryLabel(category: LabDefinition['category'], lang: AppLanguage): string {
+  const option = LAB_CATEGORIES.find((item) => item.id === category);
+  return option ? labCopy(option.label, lang) : category;
+}
+
+function LabDirectory({
+  labs,
+  lang,
+  currentId,
+  label,
+}: {
+  labs: readonly LabDefinition[];
+  lang: AppLanguage;
+  currentId: string;
+  label: string;
+}) {
+  return (
+    <nav aria-label={label} className="bx bx-directory lab-directory">
+      {labs.map((lab) => {
+        const Icon = labIcons[lab.slug] ?? FlaskConical;
+        return (
+          <a key={lab.slug} href={'#' + lab.slug} aria-current={currentId === lab.slug ? 'page' : undefined}>
+            <span className="lab-directory__icon" aria-hidden="true">
+              <Icon size={19} />
+            </span>
+            <span className="lab-directory__text">
+              <span className="lab-directory__title">{labCopy(lab.title, lang)}</span>
+              <small>{labCopy(lab.description, lang)}</small>
+              <span className="lab-directory__category">{categoryLabel(lab.category, lang)}</span>
+            </span>
+            <ArrowUpRight size={16} aria-hidden="true" />
+          </a>
+        );
+      })}
+    </nav>
+  );
 }
 
 export default function ScienceLabs({ lang }: { lang: AppLanguage }) {
-  const { t } = useTranslation();
   const [item, select] = useState(current),
     [result, save] = useState<Result>(),
     [base, update] = useState(landing);
-  const [id, name, description] = item;
   const [search, setSearch] = useState('');
-  const tr = (en: string, si: string, ta: string) => lang === 'si' ? si : lang === 'ta' ? ta : en;
-  const labTitle = (slug: string, title: string) => {
-    if (slug === 'eclipses') return t('lunarEclipses');
-    return slug === 'gravity' ? tr(title, 'ගුරුත්ව පරීක්ෂණය', 'ஈர்ப்பு ஆய்வகம்') : title;
-  };
-  const labHint = (slug: string, hint: string) => {
-    if (slug === 'eclipses') return t('lunarEclipsesHint');
-    return slug === 'gravity' ? tr(hint, 'පෘථිවියේ සහ වෙනත් ලෝකයක පිම්මක් සසඳන්න', 'பூமியிலும் மற்றொரு உலகிலும் குதிப்பதை ஒப்பிடுக') : hint;
-  };
-  const choices = labs.filter(([slug, title, hint]) =>
-    [title, hint, labTitle(slug, title), labHint(slug, hint)].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+  const [category, setCategory] = useState<LabFilter>('all');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const searchId = useId();
+  const id = item.slug;
+  const title = labCopy(item.title, lang);
+  const description = labCopy(item.description, lang);
+  const ActiveIcon = labIcons[id] ?? FlaskConical;
+  const tr = (en: string, si: string, ta: string) => (lang === 'si' ? si : lang === 'ta' ? ta : en);
+  const choices = filterLabs(search, category);
+  const isBrowsing = search.trim().length > 0 || category !== 'all';
   const { theme: workspaceTheme, setPreference, reducedMotion } = useTheme();
   // Match the dark Explore shell on first visit. Respect explicit workspace choices.
   const [inherit, follow] = useState(() => {
@@ -99,69 +152,200 @@ export default function ScienceLabs({ lang }: { lang: AppLanguage }) {
     function change() {
       select(current());
       setSearch('');
+      setCategory('all');
       heading.current?.focus({ preventScroll: true });
       window.scrollTo({ top: 0, behavior: reducedMotion ? 'instant' : 'smooth' });
     }
     window.addEventListener('hashchange', change);
     return () => window.removeEventListener('hashchange', change);
   }, [reducedMotion]);
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
+      event.preventDefault();
+      searchRef.current?.focus();
+    }
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+  function clearFilters() {
+    setSearch('');
+    setCategory('all');
+    searchRef.current?.focus();
+  }
   return (
     <div className="labs" data-lite={lite} data-scheme={theme} data-no-swipe="">
-      <header className="bx bx-top">
-        <div className="bx-row">
-          <span className="bx-tag">COSMORA V4 　/　 BEYOND EXPLORATION</span>
-          <div className="bx-actions">
+      <header className="bx bx-top labs-header">
+        <div className="bx-row labs-header__bar">
+          <span className="bx-tag">
+            {tr('COSMORA  /  SCIENCE LABS', 'COSMORA  /  විද්‍යාගාර', 'COSMORA  /  அறிவியல் ஆய்வகங்கள்')}
+          </span>
+          <div className="bx-actions labs-header__actions">
             <button
+              className="lab-eco"
               aria-pressed={device.userMode === 'optimized'}
               onClick={() => device.setUserMode(device.userMode === 'optimized' ? 'auto' : 'optimized')}
             >
+              <Leaf size={15} aria-hidden="true" />
               Eco
             </button>
-            <button
-              aria-label={'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode'}
-              onClick={toggleTheme}
-            >
+            <button aria-label={'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode'} onClick={toggleTheme}>
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
           </div>
         </div>
-        <nav aria-label="Science labs" className="bx-tabs">
-          {labs.slice(0, 5).map(
-            ([slug, title, , Icon]) =>
-              Icon && (
-                <a key={slug} aria-current={id === slug ? 'page' : undefined} href={'#' + slug}>
-                  <Icon size={18} />
-                  {title}
-                </a>
-              ),
-          )}
+        <nav aria-label="Science labs" className="bx-tabs labs-quicknav">
+          {LABS.slice(0, 5).map((lab) => {
+            const Icon = labIcons[lab.slug] ?? FlaskConical;
+            return (
+              <a key={lab.slug} aria-current={id === lab.slug ? 'page' : undefined} href={'#' + lab.slug}>
+                <Icon size={18} aria-hidden="true" />
+                <span>{labCopy(lab.title, lang)}</span>
+              </a>
+            );
+          })}
           <label className="bx-picker">
-            <LayoutGrid size={17} />
-            {tr('All labs','සියලු විද්‍යාගාර','அனைத்து ஆய்வகங்கள்')}
+            <LayoutGrid size={17} aria-hidden="true" />
+            <span>{tr('All labs', 'සියලු විද්‍යාගාර', 'அனைத்து ஆய்வகங்கள்')}</span>
             <select
               aria-label="All science labs"
               value={id}
-              onChange={(e) => {
-                window.location.hash = e.target.value;
+              onChange={(event) => {
+                window.location.hash = event.target.value;
               }}
             >
-              {labs.map(([slug, title]) => (
-                <option key={slug} value={slug}>
-                  {labTitle(slug, title)}
+              {LABS.map((lab) => (
+                <option key={lab.slug} value={lab.slug}>
+                  {labCopy(lab.title, lang)}
                 </option>
               ))}
             </select>
           </label>
         </nav>
-        <div className="bx-heading">
-          <h1 tabIndex={-1} ref={heading}>
-            {labTitle(id, name)}
-          </h1>
-          <p>{labHint(id, description)}</p>
+        <div className="bx-heading labs-heading">
+          <span className="labs-heading__icon" aria-hidden="true">
+            <ActiveIcon size={25} />
+          </span>
+          <div className="labs-heading__copy">
+            <div className="labs-heading__eyebrow">
+              <span>{categoryLabel(item.category, lang)}</span>
+              <span className="labs-heading__status">
+                <i aria-hidden="true" />
+                {tr('Interactive experiment', 'අන්තර්ක්‍රියාකාරී පරීක්ෂණය', 'இடைவினைப் பரிசோதனை')}
+              </span>
+            </div>
+            <h1 tabIndex={-1} ref={heading}>
+              {title}
+            </h1>
+            <p>{description}</p>
+          </div>
+          <span className="labs-heading__count">
+            {LABS.length} {tr('experiments', 'පරීක්ෂණ', 'பரிசோதனைகள்')}
+          </span>
         </div>
       </header>
-      <Suspense fallback={<p role="status">{tr('Opening', 'විවෘත කරමින්', 'திறக்கிறது')} {labTitle(id, name)}…</p>}>
-        <div key={id} className={id === 'community' || id === 'weather' ? '' : 'bx'}>
+
+      <section className="lab-discovery" aria-labelledby="lab-discovery-title">
+        <div className="lab-discovery__heading">
+          <div>
+            <p className="lab-eyebrow">
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              {tr('Lab directory', 'විද්‍යාගාර නාමාවලිය', 'ஆய்வக அடைவு')}
+            </p>
+            <h2 id="lab-discovery-title">
+              {tr('Find your next experiment', 'ඔබේ ඊළඟ පරීක්ෂණය සොයන්න', 'உங்கள் அடுத்த பரிசோதனையைக் கண்டறியுங்கள்')}
+            </h2>
+          </div>
+          <span className="lab-discovery__count" aria-hidden="true">
+            {choices.length} / {LABS.length}
+          </span>
+        </div>
+        <div className="lab-discovery__controls">
+          <div className="lab-search">
+            <label className="sr-only" htmlFor={searchId}>
+              {tr('Find an experiment', 'පරීක්ෂණයක් සොයන්න', 'சோதனையைத் தேடு')}
+            </label>
+            <Search size={18} aria-hidden="true" />
+            <input
+              ref={searchRef}
+              id={searchId}
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={tr('Search by name or topic', 'නම හෝ විෂය අනුව සොයන්න', 'பெயர் அல்லது தலைப்பு மூலம் தேடி')}
+            />
+            {search ? (
+              <button
+                type="button"
+                className="lab-search__clear"
+                aria-label={tr('Clear search', 'සොයීම අයින් කරන්න', 'தேடலை அழி')}
+                onClick={() => {
+                  setSearch('');
+                  searchRef.current?.focus();
+                }}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            ) : (
+              <kbd aria-hidden="true">/</kbd>
+            )}
+          </div>
+          <div
+            className="lab-filters"
+            role="group"
+            aria-label={tr('Filter by subject', 'විෂය අනුව පෙරහන් කරන්න', 'தலைப்பு மூலம் வடிகட்ட')}
+          >
+            {LAB_CATEGORIES.map((option) => (
+              <button
+                type="button"
+                key={option.id}
+                aria-pressed={category === option.id}
+                onClick={() => setCategory(option.id)}
+              >
+                {labCopy(option.label, lang)}
+              </button>
+            ))}
+          </div>
+        </div>
+        {isBrowsing && (
+          <div className="lab-discovery__results">
+            <div className="lab-results__meta" aria-live="polite">
+              <p>
+                {choices.length
+                  ? `${choices.length} ${tr('matching labs', 'ගැළපෙන විද්‍යාගාර', 'பொருந்தும் ஆய்வகங்கள்')}`
+                  : tr(
+                      'No labs match your search.',
+                      'ඔබේ සොයීමට ගැළපෙන විද්‍යාගාර නැහැ.',
+                      'உங்கள் தேடலுக்கு ஆய்வகங்கள் எதுவும் இல்லை.',
+                    )}
+              </p>
+              <button type="button" onClick={clearFilters}>
+                {tr('Clear filters', 'පෙරහන් අයින් කරන්න', 'வடிகட்டிகளை அழி')}
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+            {choices.length > 0 && (
+              <LabDirectory
+                labs={choices}
+                lang={lang}
+                currentId={id}
+                label={tr('Experiment directory', 'පරීක්ෂණ නාමාවලිය', 'பரிசோதனை அடைவு')}
+              />
+            )}
+          </div>
+        )}
+      </section>
+
+      <Suspense
+        fallback={
+          <p className="lab-loading" role="status" hidden={isBrowsing}>
+            {tr('Opening', 'විවෘත කරමින්', 'திறக்கிறது')} {title}…
+          </p>
+        }
+      >
+        <div key={id} className={id === 'community' || id === 'weather' ? '' : 'bx'} hidden={isBrowsing}>
           {id === 'universe' ? (
             <Universe result={result} save={save} />
           ) : id === 'black-hole' ? (
@@ -191,19 +375,31 @@ export default function ScienceLabs({ lang }: { lang: AppLanguage }) {
           )}
         </div>
       </Suspense>
-      <div className="bx mt-7">
-        <label>{tr('Find an experiment','පරීක්ෂණයක් සොයන්න','சோதனையைத் தேடு')}
-          <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={tr('Search all labs','සියලු විද්‍යාගාරවල සොයන්න','ஆய்வகங்களில் தேடுக')}/>
-        </label>
-        {!choices.length && <p role="status">{tr('No matching labs.','ගැළපෙන විද්‍යාගාර නැහැ.','பொருந்தும் ஆய்வகங்கள் இல்லை.')}</p>}
-      </div>
-      <nav aria-label="Experiment directory" className="bx bx-directory">
-        {choices.map(([slug, title, hint]) => (
-          <a key={slug} href={'#' + slug} aria-current={id === slug ? 'page' : undefined}>
-            <span>{labTitle(slug, title)}<small className="block">{labHint(slug, hint)}</small></span> <ArrowUpRight size={15} aria-hidden="true" />
-          </a>
-        ))}
-      </nav>
+      {!isBrowsing && (
+        <>
+          <div className="lab-directory__footer">
+            <div>
+              <p className="lab-eyebrow">{tr('All experiments', 'සියලු පරීක්ෂණ', 'அனைத்து பரிசோதனைகள்')}</p>
+              <h2>
+                {tr(
+                  'Choose a lab to explore',
+                  'ගවේෂණය කිරීමට විද්‍යාගාරයක් තෝරන්න',
+                  'ஆராய ஒரு ஆய்வகத்தைத் தேர்வு செய்யுங்கள்',
+                )}
+              </h2>
+            </div>
+            <span>
+              {LABS.length} {tr('labs', 'විද්‍යාගාර', 'ஆய்வகங்கள்')}
+            </span>
+          </div>
+          <LabDirectory
+            labs={choices}
+            lang={lang}
+            currentId={id}
+            label={tr('Experiment directory', 'පරීක්ෂණ නාමාවලිය', 'பரிசோதனை அடைவு')}
+          />
+        </>
+      )}
     </div>
   );
 }
