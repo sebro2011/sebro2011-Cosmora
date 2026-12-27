@@ -237,35 +237,31 @@ test('the deep probe is throttled so it cannot drain a provider quota', async ()
 });
 
 test('the Vercel route only answers GET and never caches', async () => {
-  function fakeResponse() {
-    const state = { status: 0, headers: {}, body: null };
-    return {
-      state,
-      setHeader(name, value) {
-        state.headers[name.toLowerCase()] = value;
-      },
-      status(code) {
-        state.status = code;
-        return this;
-      },
-      json(payload) {
-        state.body = payload;
-        return this;
-      },
-    };
-  }
-
   const post = fakeResponse();
   await vercelDiagnosticsHandler({ method: 'POST', query: {} }, post);
   assert.equal(post.state.status, 405);
   assert.equal(post.state.headers['cache-control'], 'no-store');
 
-  const get = fakeResponse();
-  await vercelDiagnosticsHandler({ method: 'GET', query: { probe: '1' } }, get);
-  assert.equal(get.state.status, 200);
-  assert.equal(get.state.headers['cache-control'], 'no-store');
-  assert.equal(get.state.body.providers.local.configured, true);
-  assert.equal(get.state.body.probed, false, 'no keys in the test environment');
+  const previous = process.env.GUARDIAN_ADMIN_TOKEN;
+  process.env.GUARDIAN_ADMIN_TOKEN = 'admin-token-for-diagnostics-tests';
+  try {
+    const get = fakeResponse();
+    await vercelDiagnosticsHandler(
+      {
+        method: 'GET',
+        query: { probe: '1' },
+        headers: { authorization: 'Bearer admin-token-for-diagnostics-tests' },
+      },
+      get,
+    );
+    assert.equal(get.state.status, 200);
+    assert.equal(get.state.headers['cache-control'], 'no-store');
+    assert.equal(get.state.body.providers.local.configured, true);
+    assert.equal(get.state.body.probed, false, 'no keys in the test environment');
+  } finally {
+    if (previous === undefined) delete process.env.GUARDIAN_ADMIN_TOKEN;
+    else process.env.GUARDIAN_ADMIN_TOKEN = previous;
+  }
 });
 
 test('the Gemini probe uses the same generation config shape as chat', async () => {
@@ -633,20 +629,79 @@ test('the chat self-test is opt-in, throttled, and reports the live budgets', as
   assert.equal(again.chatSelfTest.throttled, true, 'a second call inside 30 s spends nothing');
 });
 
-test('the Vercel diagnostics function forwards ?chat=1 to the self-test', async () => {
-  // `/api/nova/diagnostics` is served by its own function file, not by the
-  // bundled app, so the query flag has to be wired in *both* places.
+function fakeResponse() {
   const state = { status: 0, headers: {}, body: null };
-  const get = {
+  return {
     state,
     setHeader(name, value) { state.headers[name.toLowerCase()] = value; },
     status(code) { state.status = code; return this; },
     json(payload) { state.body = payload; return this; },
   };
-  await vercelDiagnosticsHandler({ method: 'GET', query: { chat: '1' } }, get);
-  assert.equal(get.state.status, 200);
-  assert.ok(get.state.body.chatSelfTest, 'the deployment adapter must expose the end-to-end self-test');
-  assert.equal(get.state.body.budgets.upstreamTimeoutMs >= 12_000, true);
+}
+
+test('the Vercel diagnostics function forwards ?chat=1 to the self-test for an operator', async () => {
+  // `/api/nova/diagnostics` is served by its own function file, not by the
+  // bundled app, so the query flag has to be wired in *both* places.
+  const previous = process.env.GUARDIAN_ADMIN_TOKEN;
+  process.env.GUARDIAN_ADMIN_TOKEN = 'admin-token-for-diagnostics-tests';
+  try {
+    const get = fakeResponse();
+    await vercelDiagnosticsHandler(
+      {
+        method: 'GET',
+        query: { chat: '1' },
+        headers: { authorization: 'Bearer admin-token-for-diagnostics-tests' },
+      },
+      get,
+    );
+    assert.equal(get.state.status, 200);
+    assert.ok(get.state.body.chatSelfTest, 'the deployment adapter must expose the end-to-end self-test');
+    assert.equal(get.state.body.budgets.upstreamTimeoutMs >= 12_000, true);
+  } finally {
+    if (previous === undefined) delete process.env.GUARDIAN_ADMIN_TOKEN;
+    else process.env.GUARDIAN_ADMIN_TOKEN = previous;
+  }
+});
+
+test('the key-presence report stays public while anonymous probes are refused', async () => {
+  const previousAdmin = process.env.GUARDIAN_ADMIN_TOKEN;
+  const previousCron = process.env.CRON_SECRET;
+  delete process.env.GUARDIAN_ADMIN_TOKEN;
+  delete process.env.CRON_SECRET;
+  try {
+    // No credentials configured: the free report still answers.
+    const free = fakeResponse();
+    await vercelDiagnosticsHandler({ method: 'GET', query: {}, headers: {} }, free);
+    assert.equal(free.state.status, 200);
+    assert.ok(free.state.body.providers, 'the key-presence report is public');
+
+    // ...but nothing may spend provider tokens.
+    for (const query of [{ probe: '1' }, { chat: '1' }]) {
+      const refused = fakeResponse();
+      await vercelDiagnosticsHandler({ method: 'GET', query, headers: {} }, refused);
+      assert.equal(refused.state.status, 403);
+      assert.equal(refused.state.body.code, 'DIAGNOSTICS_PROBE_LOCKED');
+    }
+  } finally {
+    if (previousAdmin !== undefined) process.env.GUARDIAN_ADMIN_TOKEN = previousAdmin;
+    if (previousCron !== undefined) process.env.CRON_SECRET = previousCron;
+  }
+});
+
+test('a configured token rejects a wrong or missing bearer with 401', async () => {
+  const previous = process.env.GUARDIAN_ADMIN_TOKEN;
+  process.env.GUARDIAN_ADMIN_TOKEN = 'correct-admin-token-value';
+  try {
+    for (const headers of [{}, { authorization: 'Bearer wrong-admin-token-value' }, { authorization: 'Bearer correct-admin-token-valuX' }]) {
+      const refused = fakeResponse();
+      await vercelDiagnosticsHandler({ method: 'GET', query: { probe: '1' }, headers }, refused);
+      assert.equal(refused.state.status, 401);
+      assert.equal(refused.state.body.code, 'DIAGNOSTICS_UNAUTHORIZED');
+    }
+  } finally {
+    if (previous === undefined) delete process.env.GUARDIAN_ADMIN_TOKEN;
+    else process.env.GUARDIAN_ADMIN_TOKEN = previous;
+  }
 });
 
 test('a throttled self-test returns the last report instead of nothing', async () => {

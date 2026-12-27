@@ -8,8 +8,15 @@ import {
   parseNovaImportFile
 } from '../lib/novaExport.js';
 
-// YouTube ID extraction + watch-page duration parsing — server-side, no keys.
-import { extractYouTubeId, parseYoutubeDuration } from '../server.ts';
+// YouTube ID extraction, duration parsing, the Data API path and the cache —
+// server-side, no keys required.
+import {
+  createDurationCache,
+  extractYouTubeId,
+  parseIsoDuration,
+  parseYoutubeDuration,
+  resolveYoutubeDuration,
+} from '../server/youtubeMeta.ts';
 
 test('extractYouTubeId parses all public YouTube URL shapes', () => {
   assert.equal(extractYouTubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
@@ -113,4 +120,100 @@ test('/api/youtube/meta rejects bad input and reports fetch failures', async () 
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
   }
+});
+
+/* ---------------------- YouTube meta: Data API + cache ---------------------- */
+
+test('parseIsoDuration reads API v3 contentDetails durations', () => {
+  assert.equal(parseIsoDuration('PT1M2S'), 62);
+  assert.equal(parseIsoDuration('PT1H2M3S'), 3723);
+  assert.equal(parseIsoDuration('PT45S'), 45);
+  assert.equal(parseIsoDuration('P1DT1S'), 86_401);
+  assert.equal(parseIsoDuration('PT0S'), null, 'a zero duration is not a duration');
+  assert.equal(parseIsoDuration('P'), null);
+  assert.equal(parseIsoDuration(''), null);
+  assert.equal(parseIsoDuration(undefined), null);
+});
+
+test('a configured YOUTUBE_API_KEY uses contentDetails instead of scraping', async () => {
+  const cache = createDurationCache({ now: () => 1_000 });
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ items: [{ contentDetails: { duration: 'PT4M13S' } }] }),
+    };
+  };
+
+  const resolved = await resolveYoutubeDuration('dQw4w9WgXcQ', {
+    apiKey: 'test-api-key',
+    fetchImpl,
+    cache,
+    now: () => 1_000,
+  });
+  assert.equal(resolved.durationSeconds, 253);
+  assert.equal(resolved.source, 'data-api');
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /googleapis\.com\/youtube\/v3\/videos\?part=contentDetails&id=dQw4w9WgXcQ/);
+  assert.equal(calls[0].includes('www.youtube.com'), false, 'no watch-page scrape when keyed');
+});
+
+test('a video duration is cached, so a repeat lookup costs nothing', async () => {
+  const cache = createDurationCache({ now: () => 5_000 });
+  let requests = 0;
+  const fetchImpl = async () => {
+    requests += 1;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ items: [{ contentDetails: { duration: 'PT2M' } }] }),
+    };
+  };
+
+  await resolveYoutubeDuration('abcdefghijk', { apiKey: 'k', fetchImpl, cache, now: () => 5_000 });
+  const second = await resolveYoutubeDuration('abcdefghijk', { apiKey: 'k', fetchImpl, cache, now: () => 6_000 });
+  assert.equal(requests, 1, 'the second lookup is a cache hit');
+  assert.equal(second.durationSeconds, 120);
+  assert.equal(second.source, 'cache');
+});
+
+test('the cache is bounded and expires', async () => {
+  let clock = 0;
+  const cache = createDurationCache({ ttlMs: 100, max: 2, now: () => clock });
+  cache.set('aaaaaaaaaaa', { durationSeconds: 1, source: 'data-api', fetchedAt: 0 });
+  cache.set('bbbbbbbbbbb', { durationSeconds: 2, source: 'data-api', fetchedAt: 0 });
+  cache.set('ccccccccccc', { durationSeconds: 3, source: 'data-api', fetchedAt: 0 });
+  assert.equal(cache.size(), 2, 'never more than max entries');
+  assert.equal(cache.get('aaaaaaaaaaa'), null, 'the oldest entry was evicted');
+  clock = 101;
+  assert.equal(cache.get('bbbbbbbbbbb'), null, 'entries expire');
+});
+
+test('a rejected API key degrades to the watch page instead of failing', async () => {
+  const cache = createDurationCache();
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('googleapis.com')) return { ok: false, status: 403, json: async () => ({}) };
+    return {
+      ok: true,
+      status: 200,
+      text: async () => 'ytInitialPlayerResponse = {"videoDetails":{"lengthSeconds":"900"}};',
+    };
+  };
+  const resolved = await resolveYoutubeDuration('dQw4w9WgXcQ', { apiKey: 'expired', fetchImpl, cache });
+  assert.equal(resolved.durationSeconds, 900);
+  assert.equal(resolved.source, 'watch-page');
+  assert.equal(calls.length, 2, 'quota/key failure falls back rather than 500s');
+});
+
+test('a deleted video is still reported as not found', async () => {
+  const cache = createDurationCache();
+  const fetchImpl = async () => ({ ok: false, status: 404, json: async () => ({}) });
+  await assert.rejects(
+    () => resolveYoutubeDuration('dQw4w9WgXcQ', { apiKey: '', fetchImpl, cache }),
+    (error) => error.message === 'video-not-found',
+  );
 });

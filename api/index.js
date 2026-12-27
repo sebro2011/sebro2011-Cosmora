@@ -912,7 +912,24 @@ import express5 from "express";
 import dotenv from "dotenv";
 import path from "path";
 import fs from "fs";
-import { fileURLToPath } from "url";
+
+// server/serveMode.ts
+var STATIC_FLAG = "--static";
+function resolveServeMode(input = {}) {
+  const argv = input.argv ?? [];
+  if (argv.includes(STATIC_FLAG)) return "static";
+  return input.nodeEnv === "production" ? "static" : "dev";
+}
+function describeServeMode(mode, hasBuild, port) {
+  const portNote = port ? ` on port ${port}` : "";
+  if (mode === "static") {
+    return hasBuild ? `[Static] Serving the built app from dist/${portNote}. Source changes are NOT live \u2014 use \`npm run dev\` for that.` : `[Static] No build found in dist/. Run \`npm run build\` first${portNote}.`;
+  }
+  return hasBuild ? `[Dev] Vite middleware mode${portNote}; dist/ is ignored on purpose. Set NODE_ENV=production or pass ${STATIC_FLAG} to serve the build.` : `[Dev] Vite middleware mode${portNote}.`;
+}
+
+// server.ts
+import { fileURLToPath as fileURLToPath2 } from "url";
 
 // server/cors.ts
 function hostFromOrigin(origin) {
@@ -1005,6 +1022,792 @@ function createRateLimiter(options, now = Date.now) {
   });
   limiter.store = { entries, size: () => entries.size };
   return limiter;
+}
+
+// server/guardian/store.ts
+var MEMORY_CAPS = {
+  distributed: false,
+  persistent: false,
+  atomicCounters: false,
+  atomicCas: false,
+  atomicLease: false
+};
+var POSTGRES_CAPS = {
+  distributed: true,
+  persistent: true,
+  atomicCounters: true,
+  atomicCas: true,
+  atomicLease: true
+};
+var MemoryStore = class {
+  constructor(options = {}, now = Date.now) {
+    this.now = now;
+    this.kind = "memory";
+    this.capabilities = MEMORY_CAPS;
+    this.entries = /* @__PURE__ */ new Map();
+    this.counters = /* @__PURE__ */ new Map();
+    this.leases = /* @__PURE__ */ new Map();
+    this.audit = [];
+    this.samples = [];
+    this.runs = [];
+    this.seq = 0;
+    this.limits = {
+      maxSamples: options.maxSamples ?? 5e3,
+      maxRuns: options.maxRuns ?? 200,
+      maxAudit: options.maxAudit ?? 2e3
+    };
+  }
+  alive(entry) {
+    if (!entry) return false;
+    if (entry.expiresAt === null) return true;
+    return entry.expiresAt > this.now();
+  }
+  async getJson(key2) {
+    const entry = this.entries.get(key2);
+    if (!this.alive(entry)) {
+      if (entry) this.entries.delete(key2);
+      return null;
+    }
+    return { value: entry.value, version: entry.version, expiresAt: entry.expiresAt };
+  }
+  async setJson(key2, value, options = {}) {
+    const previous = this.entries.get(key2);
+    const version = (previous?.version ?? 0) + 1;
+    const expiresAt = options.ttlMs === null || options.ttlMs === void 0 ? null : this.now() + options.ttlMs;
+    this.entries.set(key2, { value, version, expiresAt });
+    return { value, version, expiresAt };
+  }
+  /**
+   * The check and the write are one synchronous step inside the event loop.
+   * `await this.getJson()` followed by `await this.setJson()` would yield between
+   * the comparison and the write, so two coordinators sharing this store could
+   * both pass the check and both write — the exact double-acquire a CAS exists to
+   * prevent (the Postgres adapter gets this from a single SQL statement).
+   */
+  async compareAndSetJson(key2, expectedVersion, value, options = {}) {
+    const entry = this.entries.get(key2);
+    const live = entry && (entry.expiresAt === null || entry.expiresAt > this.now()) ? entry : null;
+    const currentVersion = live ? live.version : null;
+    if (currentVersion !== expectedVersion) {
+      return {
+        ok: false,
+        stored: live ? { value: live.value, version: live.version, expiresAt: live.expiresAt } : null
+      };
+    }
+    const version = (live?.version ?? 0) + 1;
+    const expiresAt = options.ttlMs === null || options.ttlMs === void 0 ? null : this.now() + options.ttlMs;
+    this.entries.set(key2, { value, version, expiresAt });
+    return { ok: true, stored: { value, version, expiresAt } };
+  }
+  async increment(key2, windowMs, amount = 1) {
+    const at = this.now();
+    const existing = this.counters.get(key2);
+    if (!existing || existing.resetAt <= at) {
+      const fresh = { count: amount, resetAt: at + windowMs };
+      this.counters.set(key2, fresh);
+      return { count: fresh.count, resetAt: fresh.resetAt };
+    }
+    existing.count += amount;
+    return { count: existing.count, resetAt: existing.resetAt };
+  }
+  async acquireLease(key2, owner, ttlMs) {
+    const at = this.now();
+    const existing = this.leases.get(key2);
+    if (existing && existing.expiresAt > at && existing.owner !== owner) return false;
+    this.leases.set(key2, { owner, expiresAt: at + ttlMs });
+    return true;
+  }
+  async renewLease(key2, owner, ttlMs) {
+    const at = this.now();
+    const existing = this.leases.get(key2);
+    if (!existing || existing.owner !== owner || existing.expiresAt <= at) return false;
+    existing.expiresAt = at + ttlMs;
+    return true;
+  }
+  async releaseLease(key2, owner) {
+    const existing = this.leases.get(key2);
+    if (existing && existing.owner === owner) this.leases.delete(key2);
+  }
+  async leaseHolder(key2) {
+    const existing = this.leases.get(key2);
+    if (!existing || existing.expiresAt <= this.now()) return null;
+    return { owner: existing.owner, expiresAt: existing.expiresAt };
+  }
+  async appendAudit(entry) {
+    this.seq += 1;
+    const record = { ...entry, id: `mem-${String(this.seq).padStart(6, "0")}` };
+    this.audit.push(record);
+    if (this.audit.length > this.limits.maxAudit) this.audit.splice(0, this.audit.length - this.limits.maxAudit);
+    return record;
+  }
+  async listAudit(query = {}) {
+    const limit = Math.max(1, Math.min(query.limit ?? 100, 1e3));
+    return this.audit.filter((entry) => query.since ? entry.at >= query.since : true).filter((entry) => query.severity ? entry.severity === query.severity : true).filter((entry) => query.action ? entry.action === query.action : true).filter((entry) => query.target ? entry.target === query.target : true).filter((entry) => query.actor ? entry.actor === query.actor : true).slice(-limit).reverse();
+  }
+  async appendSample(sample) {
+    this.samples.push(sample);
+    if (this.samples.length > this.limits.maxSamples) {
+      this.samples.splice(0, this.samples.length - this.limits.maxSamples);
+    }
+  }
+  async listSamples(query = {}) {
+    const limit = Math.max(1, Math.min(query.limit ?? 200, 5e3));
+    return this.samples.filter((sample) => query.since ? sample.at >= query.since : true).filter((sample) => query.providerId ? sample.providerId === query.providerId : true).slice(-limit).reverse();
+  }
+  async putRun(run) {
+    const index = this.runs.findIndex((entry) => entry.id === run.id);
+    if (index >= 0) this.runs[index] = run;
+    else this.runs.push(run);
+    if (this.runs.length > this.limits.maxRuns) this.runs.splice(0, this.runs.length - this.limits.maxRuns);
+  }
+  async listRuns(query = {}) {
+    const limit = Math.max(1, Math.min(query.limit ?? 50, 500));
+    return this.runs.filter((run) => query.since ? run.startedAt >= query.since : true).slice(-limit).reverse();
+  }
+  async prune(now = this.now()) {
+    let removed = 0;
+    for (const [key2, entry] of this.entries) {
+      if (entry.expiresAt !== null && entry.expiresAt <= now) {
+        this.entries.delete(key2);
+        removed += 1;
+      }
+    }
+    for (const [key2, counter] of this.counters) {
+      if (counter.resetAt <= now) {
+        this.counters.delete(key2);
+        removed += 1;
+      }
+    }
+    for (const [key2, lease] of this.leases) {
+      if (lease.expiresAt <= now) {
+        this.leases.delete(key2);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+  async health() {
+    return { ok: true, detail: "in-process store" };
+  }
+  describe() {
+    return {
+      kind: "memory",
+      keys: this.entries.size,
+      counters: this.counters.size,
+      leases: this.leases.size,
+      audit: this.audit.length,
+      samples: this.samples.length,
+      runs: this.runs.length,
+      limits: this.limits
+    };
+  }
+};
+var StoreError = class extends Error {
+  constructor(message, code, status) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.name = "StoreError";
+  }
+};
+var PostgresStore = class {
+  constructor(options) {
+    this.kind = "postgres";
+    this.capabilities = POSTGRES_CAPS;
+    this.baseUrl = options.url.replace(/\/+$/, "");
+    this.key = options.serviceRoleKey;
+    this.fetchImpl = options.fetchImpl ?? ((...args) => globalThis.fetch(...args));
+    this.timeoutMs = options.timeoutMs ?? 5e3;
+    this.now = options.now ?? Date.now;
+    this.ns = options.namespace ?? "cosmora";
+  }
+  scoped(key2) {
+    return `${this.ns}:${key2}`;
+  }
+  headers() {
+    return {
+      apikey: this.key,
+      Authorization: `Bearer ${this.key}`,
+      "Content-Type": "application/json",
+      Accept: "application/json"
+    };
+  }
+  /**
+   * One place where PostgREST is called. Failures become a typed `StoreError`
+   * whose message never contains the URL query (which can carry filters built
+   * from state) and never the key.
+   */
+  async call(path2, init) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path2}`, {
+        ...init,
+        headers: { ...this.headers(), ...init.headers },
+        signal: controller.signal
+      });
+    } catch (error) {
+      clearTimeout(timer);
+      const aborted = error?.name === "AbortError";
+      throw new StoreError(
+        aborted ? "Guardian store timed out." : "Guardian store was unreachable.",
+        aborted ? "STORE_TIMEOUT" : "STORE_NETWORK"
+      );
+    }
+    clearTimeout(timer);
+    const text2 = await response.text();
+    if (!response.ok) {
+      throw new StoreError(`Guardian store rejected the request (${response.status}).`, "STORE_HTTP", response.status);
+    }
+    if (!text2) return void 0;
+    try {
+      return JSON.parse(text2);
+    } catch {
+      throw new StoreError("Guardian store returned a non-JSON body.", "STORE_SHAPE");
+    }
+  }
+  rpc(fn, body) {
+    return this.call(`/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify(body) });
+  }
+  async getJson(key2) {
+    const rows = await this.rpc("guardian_kv_get", {
+      p_key: this.scoped(key2),
+      p_now: new Date(this.now()).toISOString()
+    });
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) return null;
+    return {
+      value: row.value,
+      version: row.version,
+      expiresAt: row.expires_at ? Date.parse(row.expires_at) : null
+    };
+  }
+  async setJson(key2, value, options = {}) {
+    const rows = await this.rpc("guardian_kv_set", {
+      p_key: this.scoped(key2),
+      p_value: value,
+      p_ttl_ms: options.ttlMs ?? null
+    });
+    const row = rows?.[0];
+    return {
+      value,
+      version: row?.version ?? 0,
+      expiresAt: row?.expires_at ? Date.parse(row.expires_at) : null
+    };
+  }
+  async compareAndSetJson(key2, expectedVersion, value, options = {}) {
+    const result2 = await this.rpc(
+      "guardian_kv_cas",
+      {
+        p_key: this.scoped(key2),
+        p_expected_version: expectedVersion,
+        p_value: value,
+        p_ttl_ms: options.ttlMs ?? null
+      }
+    );
+    const row = Array.isArray(result2) ? result2[0] : null;
+    if (!row || !row.ok) return { ok: false, stored: null };
+    return {
+      ok: true,
+      stored: {
+        value,
+        version: row.version ?? 0,
+        expiresAt: row.expires_at ? Date.parse(row.expires_at) : null
+      }
+    };
+  }
+  async increment(key2, windowMs, amount = 1) {
+    const rows = await this.rpc("guardian_counter", {
+      p_key: this.scoped(key2),
+      p_window_ms: Math.max(1, Math.floor(windowMs)),
+      p_amount: amount
+    });
+    const row = rows?.[0];
+    if (!row) throw new StoreError("Guardian counter returned no row.", "STORE_SHAPE");
+    return { count: row.count, resetAt: Date.parse(row.reset_at) };
+  }
+  leaseCall(mode, key2, owner, ttlMs) {
+    return this.rpc("guardian_lease", {
+      p_key: this.scoped(key2),
+      p_owner: owner,
+      p_ttl_ms: mode === "release" ? 0 : Math.max(1, Math.floor(ttlMs)),
+      p_mode: mode
+    });
+  }
+  async acquireLease(key2, owner, ttlMs) {
+    return Boolean(await this.leaseCall("acquire", key2, owner, ttlMs));
+  }
+  async renewLease(key2, owner, ttlMs) {
+    return Boolean(await this.leaseCall("renew", key2, owner, ttlMs));
+  }
+  async releaseLease(key2, owner) {
+    await this.leaseCall("release", key2, owner, 0);
+  }
+  async leaseHolder(key2) {
+    const rows = await this.call(
+      `/rest/v1/guardian_leases?key=eq.${encodeURIComponent(this.scoped(key2))}&select=owner,expires_at`,
+      { method: "GET" }
+    );
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) return null;
+    const expiresAt = Date.parse(row.expires_at);
+    if (!Number.isFinite(expiresAt) || expiresAt <= this.now()) return null;
+    return { owner: row.owner, expiresAt };
+  }
+  async appendAudit(entry) {
+    const rows = await this.call("/rest/v1/guardian_audit", {
+      method: "POST",
+      body: JSON.stringify({
+        at: new Date(entry.at).toISOString(),
+        actor: entry.actor,
+        action: entry.action,
+        target: entry.target,
+        severity: entry.severity,
+        detail: entry.detail ?? null
+      }),
+      headers: { Prefer: "return=representation" }
+    });
+    const row = Array.isArray(rows) ? rows[0] : null;
+    return { ...entry, id: row ? `pg-${row.id}` : "pg-unknown" };
+  }
+  async listAudit(query = {}) {
+    const limit = Math.max(1, Math.min(query.limit ?? 100, 1e3));
+    const filters = ["select=id,at,actor,action,target,severity,detail", "order=at.desc", `limit=${limit}`];
+    if (query.since) filters.push(`at=gte.${new Date(query.since).toISOString()}`);
+    if (query.severity) filters.push(`severity=eq.${query.severity}`);
+    if (query.action) filters.push(`action=eq.${encodeURIComponent(query.action)}`);
+    if (query.target) filters.push(`target=eq.${encodeURIComponent(query.target)}`);
+    if (query.actor) filters.push(`actor=eq.${encodeURIComponent(query.actor)}`);
+    const rows = await this.call(`/rest/v1/guardian_audit?${filters.join("&")}`, { method: "GET" });
+    return (rows || []).map((row) => ({
+      id: `pg-${row.id}`,
+      at: Date.parse(row.at),
+      actor: row.actor,
+      action: row.action,
+      target: row.target,
+      severity: row.severity,
+      detail: row.detail ?? void 0
+    }));
+  }
+  async appendSample(sample) {
+    await this.call("/rest/v1/guardian_samples", {
+      method: "POST",
+      body: JSON.stringify({
+        at: new Date(sample.at).toISOString(),
+        provider_id: sample.providerId,
+        status: sample.status,
+        code: sample.code,
+        latency_ms: sample.latencyMs,
+        http_status: sample.httpStatus ?? null,
+        reason: sample.reason ?? null,
+        run_id: sample.runId ?? null
+      }),
+      headers: { Prefer: "return=minimal" }
+    });
+  }
+  async listSamples(query = {}) {
+    const limit = Math.max(1, Math.min(query.limit ?? 200, 5e3));
+    const filters = ["select=at,provider_id,status,code,latency_ms,http_status,reason,run_id", "order=at.desc", `limit=${limit}`];
+    if (query.since) filters.push(`at=gte.${new Date(query.since).toISOString()}`);
+    if (query.providerId) filters.push(`provider_id=eq.${encodeURIComponent(query.providerId)}`);
+    const rows = await this.call(`/rest/v1/guardian_samples?${filters.join("&")}`, { method: "GET" });
+    return (rows || []).map((row) => ({
+      at: Date.parse(row.at),
+      providerId: row.provider_id,
+      status: row.status,
+      code: row.code,
+      latencyMs: row.latency_ms,
+      httpStatus: row.http_status,
+      reason: row.reason,
+      runId: row.run_id
+    }));
+  }
+  async putRun(run) {
+    await this.call("/rest/v1/guardian_runs", {
+      method: "POST",
+      body: JSON.stringify({
+        id: run.id,
+        started_at: new Date(run.startedAt).toISOString(),
+        finished_at: run.finishedAt ? new Date(run.finishedAt).toISOString() : null,
+        trigger: run.trigger,
+        instance_id: run.instanceId,
+        summary: run.summary,
+        error: run.error ?? null
+      }),
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" }
+    });
+  }
+  async listRuns(query = {}) {
+    const limit = Math.max(1, Math.min(query.limit ?? 50, 500));
+    const filters = ["select=id,started_at,finished_at,trigger,instance_id,summary,error", "order=started_at.desc", `limit=${limit}`];
+    if (query.since) filters.push(`started_at=gte.${new Date(query.since).toISOString()}`);
+    const rows = await this.call(`/rest/v1/guardian_runs?${filters.join("&")}`, { method: "GET" });
+    return (rows || []).map((row) => ({
+      id: row.id,
+      startedAt: Date.parse(row.started_at),
+      finishedAt: row.finished_at ? Date.parse(row.finished_at) : null,
+      trigger: row.trigger,
+      instanceId: row.instance_id,
+      summary: row.summary,
+      error: row.error
+    }));
+  }
+  async prune(now = this.now()) {
+    const result2 = await this.rpc("guardian_prune", { p_now: new Date(now).toISOString() });
+    return Number(result2) || 0;
+  }
+  async health() {
+    try {
+      await this.rpc("guardian_health", {});
+      return { ok: true, detail: "supabase postgrest" };
+    } catch (error) {
+      const storeError = error;
+      return { ok: false, detail: `${storeError.code ?? "STORE_ERROR"}: ${storeError.message}` };
+    }
+  }
+  describe() {
+    return {
+      kind: "postgres",
+      // Host only: never the full URL with query, never the key.
+      host: (() => {
+        try {
+          return new URL(this.baseUrl).host;
+        } catch {
+          return "invalid-url";
+        }
+      })(),
+      namespace: this.ns,
+      timeoutMs: this.timeoutMs
+    };
+  }
+};
+function isServiceRoleKey(key2) {
+  const value = (key2 || "").trim();
+  if (!value) return false;
+  if (value.startsWith("sb_secret_")) return true;
+  const parts = value.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    return payload?.role === "service_role";
+  } catch {
+    return false;
+  }
+}
+function createGuardianStore(env = process.env, overrides = {}) {
+  const url = (env.GUARDIAN_STORE_URL || env.SUPABASE_URL || "").trim();
+  const key2 = (env.GUARDIAN_STORE_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  const namespace = overrides.namespace || (env.GUARDIAN_NAMESPACE || "cosmora").trim() || "cosmora";
+  const memory = (reason, missing = []) => ({
+    store: new MemoryStore({}, overrides.now),
+    reason,
+    missing
+  });
+  if (!url) return memory("GUARDIAN_STORE_URL / SUPABASE_URL is not set \u2014 instance-local state only.", ["SUPABASE_URL"]);
+  if (!key2) {
+    return memory("No service-role key is configured \u2014 instance-local state only.", ["SUPABASE_SERVICE_ROLE_KEY"]);
+  }
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return memory("The configured store URL is not a valid URL \u2014 instance-local state only.");
+  }
+  if (parsed.protocol !== "https:") {
+    return memory("The configured store URL is not https \u2014 instance-local state only.");
+  }
+  if (!isServiceRoleKey(key2)) {
+    return memory("The configured store key is not a service-role key \u2014 instance-local state only.");
+  }
+  return {
+    store: new PostgresStore({
+      url: parsed.toString(),
+      serviceRoleKey: key2,
+      fetchImpl: overrides.fetchImpl,
+      now: overrides.now,
+      namespace
+    }),
+    reason: "Supabase Postgres store with SQL-atomic primitives \u2014 state is shared across instances.",
+    missing: []
+  };
+}
+
+// server/guardian/rateLimit.ts
+var DEFAULT_QUOTAS = {
+  "nasa:key": { limit: 12, windowMs: 6e4 },
+  "nasa:demo": { limit: 25, windowMs: 60 * 6e4 },
+  "gemini:generate": { limit: 10, windowMs: 6e4 },
+  "openrouter:generate": { limit: 10, windowMs: 6e4 },
+  "arena:generate": { limit: 10, windowMs: 6e4 },
+  "guardian:probe": { limit: 30, windowMs: 6e4 },
+  "guardian:recovery": { limit: 5, windowMs: 6e4 }
+};
+function createFleetRateLimiter(store, options = {}) {
+  const now = options.now ?? Date.now;
+  const quotas = { ...DEFAULT_QUOTAS, ...options.quotas ?? {} };
+  const prefix = options.prefix ?? "ratelimit";
+  function ruleFor(bucket, rule) {
+    if (rule) return { cost: 1, ...rule };
+    const known = quotas[bucket];
+    if (known) return { cost: 1, ...known };
+    return { limit: 30, windowMs: 6e4, cost: 1 };
+  }
+  async function check2(bucket, rule) {
+    const effective = ruleFor(bucket, rule);
+    const cost = Math.max(1, Math.floor(effective.cost ?? 1));
+    const at = now();
+    const windowKey = `${prefix}:${bucket}:${Math.floor(at / effective.windowMs)}`;
+    try {
+      const counter = await store.increment(windowKey, effective.windowMs, cost);
+      const allowed = counter.count <= effective.limit;
+      return {
+        allowed,
+        remaining: Math.max(0, effective.limit - counter.count),
+        limit: effective.limit,
+        resetAt: counter.resetAt,
+        bucket,
+        degraded: false
+      };
+    } catch {
+      return {
+        allowed: true,
+        remaining: effective.limit,
+        limit: effective.limit,
+        resetAt: at + effective.windowMs,
+        bucket,
+        degraded: true
+      };
+    }
+  }
+  async function peek(bucket, rule) {
+    const effective = ruleFor(bucket, rule);
+    const at = now();
+    const windowKey = `${prefix}:${bucket}:${Math.floor(at / effective.windowMs)}`;
+    try {
+      const stored = await store.getJson(`counter-view:${windowKey}`);
+      if (!stored) return { used: 0, resetAt: at + effective.windowMs };
+      return { used: stored.value.count, resetAt: stored.value.resetAt };
+    } catch {
+      return null;
+    }
+  }
+  return { check: check2, peek };
+}
+
+// server/fleetRequestLimit.ts
+function isDurableStore(store) {
+  const describe2 = store.describe;
+  if (typeof describe2 !== "function") return false;
+  try {
+    return describe2.call(store).kind === "postgres";
+  } catch {
+    return false;
+  }
+}
+function createFleetRequestLimiter(options) {
+  const selection = options.store ? { store: options.store, reason: "Injected store (test or custom wiring).", missing: [] } : createGuardianStore(options.env ?? process.env, { now: options.now });
+  const durable = isDurableStore(selection.store);
+  const fleet = createFleetRateLimiter(selection.store, { now: options.now, prefix: "request" });
+  const limiter = (async (req, res, next) => {
+    let scope = durable ? "fleet" : "instance";
+    try {
+      const decision = await fleet.check(`${options.keyPrefix}:ip:${clientKey(req)}`, options.rule);
+      if (decision.degraded) scope = "degraded";
+      const resetSeconds = Math.max(1, Math.ceil((decision.resetAt - Date.now()) / 1e3));
+      res.setHeader("RateLimit-Limit", String(decision.limit));
+      res.setHeader("RateLimit-Remaining", String(decision.remaining));
+      res.setHeader("RateLimit-Reset", String(resetSeconds));
+      res.setHeader("RateLimit-Scope", scope);
+      if (!decision.allowed) {
+        res.setHeader("Retry-After", String(resetSeconds));
+        res.status(429).json({
+          error: options.message || "Too many requests. Please wait a moment and try again.",
+          code: options.code || "RATE_LIMITED"
+        });
+        return void 0;
+      }
+    } catch {
+      res.setHeader("RateLimit-Scope", "degraded");
+    }
+    return next();
+  });
+  limiter.describe = () => ({
+    keyPrefix: options.keyPrefix,
+    durable,
+    reason: selection.reason,
+    limit: options.rule.limit,
+    windowMs: options.rule.windowMs,
+    missing: selection.missing
+  });
+  return limiter;
+}
+function describeFleetLimiters(limiters) {
+  return limiters.map((limiter) => {
+    const info = limiter.describe();
+    const scope = info.durable ? "fleet-wide (Guardian store)" : `instance-local (${info.reason})`;
+    return `[RateLimit] ${info.keyPrefix}: ${info.limit}/${Math.round(info.windowMs / 1e3)}s per IP \u2014 ${scope}`;
+  }).join("\n");
+}
+
+// server/youtubeMeta.ts
+var YOUTUBE_ID_RE = /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|shorts\/|watch\?(?:.*&)?v=|.*v=))([A-Za-z0-9_-]{11})/;
+var DURATION_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
+var DURATION_CACHE_MAX = 500;
+var YOUTUBE_META_TIMEOUT_MS = 15e3;
+function createDurationCache(options = {}) {
+  const ttlMs = options.ttlMs ?? DURATION_CACHE_TTL_MS;
+  const max = options.max ?? DURATION_CACHE_MAX;
+  const now = options.now ?? Date.now;
+  const entries = /* @__PURE__ */ new Map();
+  return {
+    get(videoId) {
+      const record = entries.get(videoId);
+      if (!record) return null;
+      if (now() - record.fetchedAt >= ttlMs) {
+        entries.delete(videoId);
+        return null;
+      }
+      entries.delete(videoId);
+      entries.set(videoId, record);
+      return record;
+    },
+    set(videoId, record) {
+      entries.delete(videoId);
+      entries.set(videoId, record);
+      while (entries.size > max) {
+        const oldest = entries.keys().next();
+        if (oldest.done) break;
+        entries.delete(oldest.value);
+      }
+    },
+    clear() {
+      entries.clear();
+    },
+    size() {
+      return entries.size;
+    }
+  };
+}
+var durationCache = createDurationCache();
+function extractYouTubeId(url) {
+  const match = YOUTUBE_ID_RE.exec(url.trim());
+  return match ? match[1] : null;
+}
+function parseIsoDuration(value) {
+  if (typeof value !== "string") return null;
+  const match = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(value.trim());
+  if (!match) return null;
+  const [, days, hours, minutes, seconds] = match;
+  if (!days && !hours && !minutes && !seconds) return null;
+  const total = Number(days ?? 0) * 86400 + Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0);
+  return total > 0 ? total : null;
+}
+function parseYoutubeDuration(html) {
+  const candidates = [];
+  const marker = "ytInitialPlayerResponse";
+  const start = html.indexOf(marker);
+  if (start !== -1) {
+    const after = html.slice(start + marker.length);
+    const brace = after.indexOf("{");
+    if (brace !== -1) {
+      let depth = 0;
+      let end = -1;
+      for (let i = brace; i < after.length; i++) {
+        if (after[i] === "{") depth++;
+        else if (after[i] === "}") {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end !== -1) candidates.push(after.slice(brace, brace + end + 1));
+    }
+  }
+  const iso = html.match(/"lengthSeconds"\s*:\s*"?(\d+)"?/);
+  if (iso) return Number(iso[1]);
+  for (const blob of candidates) {
+    const direct = blob.match(/"lengthSeconds"\s*:\s*(\d+)/);
+    if (direct) return Number(direct[1]);
+    const micro = blob.match(/"lengthSeconds"\s*:\s*"?(\d+)"?/);
+    if (micro) return Number(micro[1]);
+  }
+  return null;
+}
+var YoutubeMetaFailure = class extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+    this.name = "YoutubeMetaFailure";
+  }
+};
+function withTimeout(timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return { signal: controller.signal, done: () => clearTimeout(timer), controller };
+}
+async function fromDataApi(videoId, apiKey, fetchImpl, timeoutMs) {
+  const url = new URL("https://www.googleapis.com/youtube/v3/videos");
+  url.searchParams.set("part", "contentDetails");
+  url.searchParams.set("id", videoId);
+  url.searchParams.set("key", apiKey);
+  const scope = withTimeout(timeoutMs);
+  try {
+    const response = await fetchImpl(url.toString(), { signal: scope.signal });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    return parseIsoDuration(payload.items?.[0]?.contentDetails?.duration);
+  } catch {
+    return null;
+  } finally {
+    scope.done();
+  }
+}
+async function fromWatchPage(videoId, fetchImpl, timeoutMs) {
+  const scope = withTimeout(timeoutMs);
+  try {
+    let response;
+    try {
+      response = await fetchImpl(`https://www.youtube.com/watch?v=${videoId}`, {
+        signal: scope.signal,
+        headers: { "Accept-Language": "en-US,en;q=0.9", Accept: "text/html" }
+      });
+    } catch (failure2) {
+      const aborted = failure2 instanceof Error && failure2.name === "AbortError";
+      throw new YoutubeMetaFailure(aborted ? "youtube-timeout" : "youtube-unreachable");
+    }
+    if (response.status === 404 || response.status === 410) throw new YoutubeMetaFailure("video-not-found");
+    if (!response.ok) throw new YoutubeMetaFailure("youtube-unavailable");
+    const html = await response.text();
+    const lengthSeconds = parseYoutubeDuration(html);
+    if (!lengthSeconds || lengthSeconds <= 0) throw new YoutubeMetaFailure("video-not-found");
+    return lengthSeconds;
+  } finally {
+    scope.done();
+  }
+}
+async function resolveYoutubeDuration(videoId, options = {}) {
+  const cache4 = options.cache ?? durationCache;
+  const now = options.now ?? Date.now;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? YOUTUBE_META_TIMEOUT_MS;
+  const apiKey = (options.apiKey ?? process.env.YOUTUBE_API_KEY ?? "").trim();
+  const cached2 = cache4.get(videoId);
+  if (cached2) {
+    return { videoId, durationSeconds: cached2.durationSeconds, source: "cache" };
+  }
+  if (apiKey) {
+    const fromApi = await fromDataApi(videoId, apiKey, fetchImpl, timeoutMs);
+    if (fromApi && fromApi > 0) {
+      cache4.set(videoId, { durationSeconds: fromApi, source: "data-api", fetchedAt: now() });
+      return { videoId, durationSeconds: fromApi, source: "data-api" };
+    }
+  }
+  const durationSeconds2 = await fromWatchPage(videoId, fetchImpl, timeoutMs);
+  cache4.set(videoId, { durationSeconds: durationSeconds2, source: "watch-page", fetchedAt: now() });
+  return { videoId, durationSeconds: durationSeconds2, source: "watch-page" };
 }
 
 // server.ts
@@ -11475,6 +12278,7 @@ init_spaceNews();
 
 // server/forge/pdf.ts
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { PDFDocument, PDFName, PDFHexString, PDFString } from "pdf-lib";
 
 // src/lib/forge/vocab.ts
@@ -12011,9 +12815,31 @@ function sourceUrl(raw) {
 
 // server/forge/pdf.ts
 var hb;
+var FONT_FILES = ["latin", "sinhala", "tamil"];
+function fontCandidates(file) {
+  const name = `${file}.ttf`;
+  return [
+    fileURLToPath(new URL(`./fonts/${name}`, import.meta.url)),
+    fileURLToPath(new URL(`../server/forge/fonts/${name}`, import.meta.url)),
+    fileURLToPath(new URL(`../../server/forge/fonts/${name}`, import.meta.url))
+  ];
+}
+function readFontBytes(file) {
+  const tried = [];
+  for (const path2 of fontCandidates(file)) {
+    try {
+      return readFileSync(path2);
+    } catch {
+      tried.push(path2);
+    }
+  }
+  throw new Error(
+    `FORGE_FONT_MISSING: ${file}.ttf was not found. Checked: ${tried.join(", ")}. If this is a deployment, vercel.json must keep the includeFiles glob "server/forge/fonts/*.ttf".`
+  );
+}
 function loadFaces() {
-  return ["latin", "sinhala", "tamil"].map((file, index) => {
-    const bytes = readFileSync("server/forge/fonts/" + file + ".ttf");
+  return FONT_FILES.map((file, index) => {
+    const bytes = readFontBytes(file);
     const face = new hb.Face(new hb.Blob(Uint8Array.from(bytes).buffer));
     return {
       font: new hb.Font(face),
@@ -21118,515 +21944,6 @@ function createLifeRouter({
 // server/guardian/routes.ts
 import { Router as Router6 } from "express";
 
-// server/guardian/store.ts
-var MEMORY_CAPS = {
-  distributed: false,
-  persistent: false,
-  atomicCounters: false,
-  atomicCas: false,
-  atomicLease: false
-};
-var POSTGRES_CAPS = {
-  distributed: true,
-  persistent: true,
-  atomicCounters: true,
-  atomicCas: true,
-  atomicLease: true
-};
-var MemoryStore = class {
-  constructor(options = {}, now = Date.now) {
-    this.now = now;
-    this.kind = "memory";
-    this.capabilities = MEMORY_CAPS;
-    this.entries = /* @__PURE__ */ new Map();
-    this.counters = /* @__PURE__ */ new Map();
-    this.leases = /* @__PURE__ */ new Map();
-    this.audit = [];
-    this.samples = [];
-    this.runs = [];
-    this.seq = 0;
-    this.limits = {
-      maxSamples: options.maxSamples ?? 5e3,
-      maxRuns: options.maxRuns ?? 200,
-      maxAudit: options.maxAudit ?? 2e3
-    };
-  }
-  alive(entry) {
-    if (!entry) return false;
-    if (entry.expiresAt === null) return true;
-    return entry.expiresAt > this.now();
-  }
-  async getJson(key2) {
-    const entry = this.entries.get(key2);
-    if (!this.alive(entry)) {
-      if (entry) this.entries.delete(key2);
-      return null;
-    }
-    return { value: entry.value, version: entry.version, expiresAt: entry.expiresAt };
-  }
-  async setJson(key2, value, options = {}) {
-    const previous = this.entries.get(key2);
-    const version = (previous?.version ?? 0) + 1;
-    const expiresAt = options.ttlMs === null || options.ttlMs === void 0 ? null : this.now() + options.ttlMs;
-    this.entries.set(key2, { value, version, expiresAt });
-    return { value, version, expiresAt };
-  }
-  /**
-   * The check and the write are one synchronous step inside the event loop.
-   * `await this.getJson()` followed by `await this.setJson()` would yield between
-   * the comparison and the write, so two coordinators sharing this store could
-   * both pass the check and both write — the exact double-acquire a CAS exists to
-   * prevent (the Postgres adapter gets this from a single SQL statement).
-   */
-  async compareAndSetJson(key2, expectedVersion, value, options = {}) {
-    const entry = this.entries.get(key2);
-    const live = entry && (entry.expiresAt === null || entry.expiresAt > this.now()) ? entry : null;
-    const currentVersion = live ? live.version : null;
-    if (currentVersion !== expectedVersion) {
-      return {
-        ok: false,
-        stored: live ? { value: live.value, version: live.version, expiresAt: live.expiresAt } : null
-      };
-    }
-    const version = (live?.version ?? 0) + 1;
-    const expiresAt = options.ttlMs === null || options.ttlMs === void 0 ? null : this.now() + options.ttlMs;
-    this.entries.set(key2, { value, version, expiresAt });
-    return { ok: true, stored: { value, version, expiresAt } };
-  }
-  async increment(key2, windowMs, amount = 1) {
-    const at = this.now();
-    const existing = this.counters.get(key2);
-    if (!existing || existing.resetAt <= at) {
-      const fresh = { count: amount, resetAt: at + windowMs };
-      this.counters.set(key2, fresh);
-      return { count: fresh.count, resetAt: fresh.resetAt };
-    }
-    existing.count += amount;
-    return { count: existing.count, resetAt: existing.resetAt };
-  }
-  async acquireLease(key2, owner, ttlMs) {
-    const at = this.now();
-    const existing = this.leases.get(key2);
-    if (existing && existing.expiresAt > at && existing.owner !== owner) return false;
-    this.leases.set(key2, { owner, expiresAt: at + ttlMs });
-    return true;
-  }
-  async renewLease(key2, owner, ttlMs) {
-    const at = this.now();
-    const existing = this.leases.get(key2);
-    if (!existing || existing.owner !== owner || existing.expiresAt <= at) return false;
-    existing.expiresAt = at + ttlMs;
-    return true;
-  }
-  async releaseLease(key2, owner) {
-    const existing = this.leases.get(key2);
-    if (existing && existing.owner === owner) this.leases.delete(key2);
-  }
-  async leaseHolder(key2) {
-    const existing = this.leases.get(key2);
-    if (!existing || existing.expiresAt <= this.now()) return null;
-    return { owner: existing.owner, expiresAt: existing.expiresAt };
-  }
-  async appendAudit(entry) {
-    this.seq += 1;
-    const record = { ...entry, id: `mem-${String(this.seq).padStart(6, "0")}` };
-    this.audit.push(record);
-    if (this.audit.length > this.limits.maxAudit) this.audit.splice(0, this.audit.length - this.limits.maxAudit);
-    return record;
-  }
-  async listAudit(query = {}) {
-    const limit = Math.max(1, Math.min(query.limit ?? 100, 1e3));
-    return this.audit.filter((entry) => query.since ? entry.at >= query.since : true).filter((entry) => query.severity ? entry.severity === query.severity : true).filter((entry) => query.action ? entry.action === query.action : true).filter((entry) => query.target ? entry.target === query.target : true).filter((entry) => query.actor ? entry.actor === query.actor : true).slice(-limit).reverse();
-  }
-  async appendSample(sample) {
-    this.samples.push(sample);
-    if (this.samples.length > this.limits.maxSamples) {
-      this.samples.splice(0, this.samples.length - this.limits.maxSamples);
-    }
-  }
-  async listSamples(query = {}) {
-    const limit = Math.max(1, Math.min(query.limit ?? 200, 5e3));
-    return this.samples.filter((sample) => query.since ? sample.at >= query.since : true).filter((sample) => query.providerId ? sample.providerId === query.providerId : true).slice(-limit).reverse();
-  }
-  async putRun(run) {
-    const index = this.runs.findIndex((entry) => entry.id === run.id);
-    if (index >= 0) this.runs[index] = run;
-    else this.runs.push(run);
-    if (this.runs.length > this.limits.maxRuns) this.runs.splice(0, this.runs.length - this.limits.maxRuns);
-  }
-  async listRuns(query = {}) {
-    const limit = Math.max(1, Math.min(query.limit ?? 50, 500));
-    return this.runs.filter((run) => query.since ? run.startedAt >= query.since : true).slice(-limit).reverse();
-  }
-  async prune(now = this.now()) {
-    let removed = 0;
-    for (const [key2, entry] of this.entries) {
-      if (entry.expiresAt !== null && entry.expiresAt <= now) {
-        this.entries.delete(key2);
-        removed += 1;
-      }
-    }
-    for (const [key2, counter] of this.counters) {
-      if (counter.resetAt <= now) {
-        this.counters.delete(key2);
-        removed += 1;
-      }
-    }
-    for (const [key2, lease] of this.leases) {
-      if (lease.expiresAt <= now) {
-        this.leases.delete(key2);
-        removed += 1;
-      }
-    }
-    return removed;
-  }
-  async health() {
-    return { ok: true, detail: "in-process store" };
-  }
-  describe() {
-    return {
-      kind: "memory",
-      keys: this.entries.size,
-      counters: this.counters.size,
-      leases: this.leases.size,
-      audit: this.audit.length,
-      samples: this.samples.length,
-      runs: this.runs.length,
-      limits: this.limits
-    };
-  }
-};
-var StoreError = class extends Error {
-  constructor(message, code, status) {
-    super(message);
-    this.code = code;
-    this.status = status;
-    this.name = "StoreError";
-  }
-};
-var PostgresStore = class {
-  constructor(options) {
-    this.kind = "postgres";
-    this.capabilities = POSTGRES_CAPS;
-    this.baseUrl = options.url.replace(/\/+$/, "");
-    this.key = options.serviceRoleKey;
-    this.fetchImpl = options.fetchImpl ?? ((...args) => globalThis.fetch(...args));
-    this.timeoutMs = options.timeoutMs ?? 5e3;
-    this.now = options.now ?? Date.now;
-    this.ns = options.namespace ?? "cosmora";
-  }
-  scoped(key2) {
-    return `${this.ns}:${key2}`;
-  }
-  headers() {
-    return {
-      apikey: this.key,
-      Authorization: `Bearer ${this.key}`,
-      "Content-Type": "application/json",
-      Accept: "application/json"
-    };
-  }
-  /**
-   * One place where PostgREST is called. Failures become a typed `StoreError`
-   * whose message never contains the URL query (which can carry filters built
-   * from state) and never the key.
-   */
-  async call(path2, init) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    let response;
-    try {
-      response = await this.fetchImpl(`${this.baseUrl}${path2}`, {
-        ...init,
-        headers: { ...this.headers(), ...init.headers },
-        signal: controller.signal
-      });
-    } catch (error) {
-      clearTimeout(timer);
-      const aborted = error?.name === "AbortError";
-      throw new StoreError(
-        aborted ? "Guardian store timed out." : "Guardian store was unreachable.",
-        aborted ? "STORE_TIMEOUT" : "STORE_NETWORK"
-      );
-    }
-    clearTimeout(timer);
-    const text2 = await response.text();
-    if (!response.ok) {
-      throw new StoreError(`Guardian store rejected the request (${response.status}).`, "STORE_HTTP", response.status);
-    }
-    if (!text2) return void 0;
-    try {
-      return JSON.parse(text2);
-    } catch {
-      throw new StoreError("Guardian store returned a non-JSON body.", "STORE_SHAPE");
-    }
-  }
-  rpc(fn, body) {
-    return this.call(`/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify(body) });
-  }
-  async getJson(key2) {
-    const rows = await this.rpc("guardian_kv_get", {
-      p_key: this.scoped(key2),
-      p_now: new Date(this.now()).toISOString()
-    });
-    const row = Array.isArray(rows) ? rows[0] : null;
-    if (!row) return null;
-    return {
-      value: row.value,
-      version: row.version,
-      expiresAt: row.expires_at ? Date.parse(row.expires_at) : null
-    };
-  }
-  async setJson(key2, value, options = {}) {
-    const rows = await this.rpc("guardian_kv_set", {
-      p_key: this.scoped(key2),
-      p_value: value,
-      p_ttl_ms: options.ttlMs ?? null
-    });
-    const row = rows?.[0];
-    return {
-      value,
-      version: row?.version ?? 0,
-      expiresAt: row?.expires_at ? Date.parse(row.expires_at) : null
-    };
-  }
-  async compareAndSetJson(key2, expectedVersion, value, options = {}) {
-    const result2 = await this.rpc(
-      "guardian_kv_cas",
-      {
-        p_key: this.scoped(key2),
-        p_expected_version: expectedVersion,
-        p_value: value,
-        p_ttl_ms: options.ttlMs ?? null
-      }
-    );
-    const row = Array.isArray(result2) ? result2[0] : null;
-    if (!row || !row.ok) return { ok: false, stored: null };
-    return {
-      ok: true,
-      stored: {
-        value,
-        version: row.version ?? 0,
-        expiresAt: row.expires_at ? Date.parse(row.expires_at) : null
-      }
-    };
-  }
-  async increment(key2, windowMs, amount = 1) {
-    const rows = await this.rpc("guardian_counter", {
-      p_key: this.scoped(key2),
-      p_window_ms: Math.max(1, Math.floor(windowMs)),
-      p_amount: amount
-    });
-    const row = rows?.[0];
-    if (!row) throw new StoreError("Guardian counter returned no row.", "STORE_SHAPE");
-    return { count: row.count, resetAt: Date.parse(row.reset_at) };
-  }
-  leaseCall(mode, key2, owner, ttlMs) {
-    return this.rpc("guardian_lease", {
-      p_key: this.scoped(key2),
-      p_owner: owner,
-      p_ttl_ms: mode === "release" ? 0 : Math.max(1, Math.floor(ttlMs)),
-      p_mode: mode
-    });
-  }
-  async acquireLease(key2, owner, ttlMs) {
-    return Boolean(await this.leaseCall("acquire", key2, owner, ttlMs));
-  }
-  async renewLease(key2, owner, ttlMs) {
-    return Boolean(await this.leaseCall("renew", key2, owner, ttlMs));
-  }
-  async releaseLease(key2, owner) {
-    await this.leaseCall("release", key2, owner, 0);
-  }
-  async leaseHolder(key2) {
-    const rows = await this.call(
-      `/rest/v1/guardian_leases?key=eq.${encodeURIComponent(this.scoped(key2))}&select=owner,expires_at`,
-      { method: "GET" }
-    );
-    const row = Array.isArray(rows) ? rows[0] : null;
-    if (!row) return null;
-    const expiresAt = Date.parse(row.expires_at);
-    if (!Number.isFinite(expiresAt) || expiresAt <= this.now()) return null;
-    return { owner: row.owner, expiresAt };
-  }
-  async appendAudit(entry) {
-    const rows = await this.call("/rest/v1/guardian_audit", {
-      method: "POST",
-      body: JSON.stringify({
-        at: new Date(entry.at).toISOString(),
-        actor: entry.actor,
-        action: entry.action,
-        target: entry.target,
-        severity: entry.severity,
-        detail: entry.detail ?? null
-      }),
-      headers: { Prefer: "return=representation" }
-    });
-    const row = Array.isArray(rows) ? rows[0] : null;
-    return { ...entry, id: row ? `pg-${row.id}` : "pg-unknown" };
-  }
-  async listAudit(query = {}) {
-    const limit = Math.max(1, Math.min(query.limit ?? 100, 1e3));
-    const filters = ["select=id,at,actor,action,target,severity,detail", "order=at.desc", `limit=${limit}`];
-    if (query.since) filters.push(`at=gte.${new Date(query.since).toISOString()}`);
-    if (query.severity) filters.push(`severity=eq.${query.severity}`);
-    if (query.action) filters.push(`action=eq.${encodeURIComponent(query.action)}`);
-    if (query.target) filters.push(`target=eq.${encodeURIComponent(query.target)}`);
-    if (query.actor) filters.push(`actor=eq.${encodeURIComponent(query.actor)}`);
-    const rows = await this.call(`/rest/v1/guardian_audit?${filters.join("&")}`, { method: "GET" });
-    return (rows || []).map((row) => ({
-      id: `pg-${row.id}`,
-      at: Date.parse(row.at),
-      actor: row.actor,
-      action: row.action,
-      target: row.target,
-      severity: row.severity,
-      detail: row.detail ?? void 0
-    }));
-  }
-  async appendSample(sample) {
-    await this.call("/rest/v1/guardian_samples", {
-      method: "POST",
-      body: JSON.stringify({
-        at: new Date(sample.at).toISOString(),
-        provider_id: sample.providerId,
-        status: sample.status,
-        code: sample.code,
-        latency_ms: sample.latencyMs,
-        http_status: sample.httpStatus ?? null,
-        reason: sample.reason ?? null,
-        run_id: sample.runId ?? null
-      }),
-      headers: { Prefer: "return=minimal" }
-    });
-  }
-  async listSamples(query = {}) {
-    const limit = Math.max(1, Math.min(query.limit ?? 200, 5e3));
-    const filters = ["select=at,provider_id,status,code,latency_ms,http_status,reason,run_id", "order=at.desc", `limit=${limit}`];
-    if (query.since) filters.push(`at=gte.${new Date(query.since).toISOString()}`);
-    if (query.providerId) filters.push(`provider_id=eq.${encodeURIComponent(query.providerId)}`);
-    const rows = await this.call(`/rest/v1/guardian_samples?${filters.join("&")}`, { method: "GET" });
-    return (rows || []).map((row) => ({
-      at: Date.parse(row.at),
-      providerId: row.provider_id,
-      status: row.status,
-      code: row.code,
-      latencyMs: row.latency_ms,
-      httpStatus: row.http_status,
-      reason: row.reason,
-      runId: row.run_id
-    }));
-  }
-  async putRun(run) {
-    await this.call("/rest/v1/guardian_runs", {
-      method: "POST",
-      body: JSON.stringify({
-        id: run.id,
-        started_at: new Date(run.startedAt).toISOString(),
-        finished_at: run.finishedAt ? new Date(run.finishedAt).toISOString() : null,
-        trigger: run.trigger,
-        instance_id: run.instanceId,
-        summary: run.summary,
-        error: run.error ?? null
-      }),
-      headers: { Prefer: "resolution=merge-duplicates,return=minimal" }
-    });
-  }
-  async listRuns(query = {}) {
-    const limit = Math.max(1, Math.min(query.limit ?? 50, 500));
-    const filters = ["select=id,started_at,finished_at,trigger,instance_id,summary,error", "order=started_at.desc", `limit=${limit}`];
-    if (query.since) filters.push(`started_at=gte.${new Date(query.since).toISOString()}`);
-    const rows = await this.call(`/rest/v1/guardian_runs?${filters.join("&")}`, { method: "GET" });
-    return (rows || []).map((row) => ({
-      id: row.id,
-      startedAt: Date.parse(row.started_at),
-      finishedAt: row.finished_at ? Date.parse(row.finished_at) : null,
-      trigger: row.trigger,
-      instanceId: row.instance_id,
-      summary: row.summary,
-      error: row.error
-    }));
-  }
-  async prune(now = this.now()) {
-    const result2 = await this.rpc("guardian_prune", { p_now: new Date(now).toISOString() });
-    return Number(result2) || 0;
-  }
-  async health() {
-    try {
-      await this.rpc("guardian_health", {});
-      return { ok: true, detail: "supabase postgrest" };
-    } catch (error) {
-      const storeError = error;
-      return { ok: false, detail: `${storeError.code ?? "STORE_ERROR"}: ${storeError.message}` };
-    }
-  }
-  describe() {
-    return {
-      kind: "postgres",
-      // Host only: never the full URL with query, never the key.
-      host: (() => {
-        try {
-          return new URL(this.baseUrl).host;
-        } catch {
-          return "invalid-url";
-        }
-      })(),
-      namespace: this.ns,
-      timeoutMs: this.timeoutMs
-    };
-  }
-};
-function isServiceRoleKey(key2) {
-  const value = (key2 || "").trim();
-  if (!value) return false;
-  if (value.startsWith("sb_secret_")) return true;
-  const parts = value.split(".");
-  if (parts.length !== 3) return false;
-  try {
-    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
-    return payload?.role === "service_role";
-  } catch {
-    return false;
-  }
-}
-function createGuardianStore(env = process.env, overrides = {}) {
-  const url = (env.GUARDIAN_STORE_URL || env.SUPABASE_URL || "").trim();
-  const key2 = (env.GUARDIAN_STORE_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-  const namespace = overrides.namespace || (env.GUARDIAN_NAMESPACE || "cosmora").trim() || "cosmora";
-  const memory = (reason, missing = []) => ({
-    store: new MemoryStore({}, overrides.now),
-    reason,
-    missing
-  });
-  if (!url) return memory("GUARDIAN_STORE_URL / SUPABASE_URL is not set \u2014 instance-local state only.", ["SUPABASE_URL"]);
-  if (!key2) {
-    return memory("No service-role key is configured \u2014 instance-local state only.", ["SUPABASE_SERVICE_ROLE_KEY"]);
-  }
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return memory("The configured store URL is not a valid URL \u2014 instance-local state only.");
-  }
-  if (parsed.protocol !== "https:") {
-    return memory("The configured store URL is not https \u2014 instance-local state only.");
-  }
-  if (!isServiceRoleKey(key2)) {
-    return memory("The configured store key is not a service-role key \u2014 instance-local state only.");
-  }
-  return {
-    store: new PostgresStore({
-      url: parsed.toString(),
-      serviceRoleKey: key2,
-      fetchImpl: overrides.fetchImpl,
-      now: overrides.now,
-      namespace
-    }),
-    reason: "Supabase Postgres store with SQL-atomic primitives \u2014 state is shared across instances.",
-    missing: []
-  };
-}
-
 // server/guardian/breaker.ts
 var DEFAULT_BREAKER_CONFIG = {
   failureThreshold: 3,
@@ -21809,68 +22126,6 @@ async function withLease(store, options, work) {
 function newInstanceId(prefix = "gdn") {
   const random = Math.random().toString(36).slice(2, 8);
   return `${prefix}-${Date.now().toString(36)}-${random}`;
-}
-
-// server/guardian/rateLimit.ts
-var DEFAULT_QUOTAS = {
-  "nasa:key": { limit: 12, windowMs: 6e4 },
-  "nasa:demo": { limit: 25, windowMs: 60 * 6e4 },
-  "gemini:generate": { limit: 10, windowMs: 6e4 },
-  "openrouter:generate": { limit: 10, windowMs: 6e4 },
-  "arena:generate": { limit: 10, windowMs: 6e4 },
-  "guardian:probe": { limit: 30, windowMs: 6e4 },
-  "guardian:recovery": { limit: 5, windowMs: 6e4 }
-};
-function createFleetRateLimiter(store, options = {}) {
-  const now = options.now ?? Date.now;
-  const quotas = { ...DEFAULT_QUOTAS, ...options.quotas ?? {} };
-  const prefix = options.prefix ?? "ratelimit";
-  function ruleFor(bucket, rule) {
-    if (rule) return { cost: 1, ...rule };
-    const known = quotas[bucket];
-    if (known) return { cost: 1, ...known };
-    return { limit: 30, windowMs: 6e4, cost: 1 };
-  }
-  async function check2(bucket, rule) {
-    const effective = ruleFor(bucket, rule);
-    const cost = Math.max(1, Math.floor(effective.cost ?? 1));
-    const at = now();
-    const windowKey = `${prefix}:${bucket}:${Math.floor(at / effective.windowMs)}`;
-    try {
-      const counter = await store.increment(windowKey, effective.windowMs, cost);
-      const allowed = counter.count <= effective.limit;
-      return {
-        allowed,
-        remaining: Math.max(0, effective.limit - counter.count),
-        limit: effective.limit,
-        resetAt: counter.resetAt,
-        bucket,
-        degraded: false
-      };
-    } catch {
-      return {
-        allowed: true,
-        remaining: effective.limit,
-        limit: effective.limit,
-        resetAt: at + effective.windowMs,
-        bucket,
-        degraded: true
-      };
-    }
-  }
-  async function peek(bucket, rule) {
-    const effective = ruleFor(bucket, rule);
-    const at = now();
-    const windowKey = `${prefix}:${bucket}:${Math.floor(at / effective.windowMs)}`;
-    try {
-      const stored = await store.getJson(`counter-view:${windowKey}`);
-      if (!stored) return { used: 0, resetAt: at + effective.windowMs };
-      return { used: stored.value.count, resetAt: stored.value.resetAt };
-    } catch {
-      return null;
-    }
-  }
-  return { check: check2, peek };
 }
 
 // server/guardian/providers.ts
@@ -23160,6 +23415,66 @@ function createFatalErrorHandler({ log = console.error, exit = (code) => process
   };
 }
 
+// server/diagnosticsAuth.js
+import { createHash as createHash9, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+function constantTimeEquals2(a, b) {
+  if (!a || !b) return false;
+  const left = createHash9("sha256").update(a).digest();
+  const right = createHash9("sha256").update(b).digest();
+  return timingSafeEqual2(left, right) && a.length === b.length;
+}
+function presentedToken(headers) {
+  const authorization = headers.authorization ?? headers.Authorization;
+  if (typeof authorization === "string") {
+    const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
+    if (match) return match[1].trim();
+  }
+  for (const name of ["x-guardian-token", "x-cron-secret"]) {
+    const value = headers[name];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+var LOCKED = (
+  /** @type {DiagnosticsAuthResult} */
+  {
+    ok: false,
+    status: 403,
+    code: "DIAGNOSTICS_PROBE_LOCKED",
+    message: "Provider probing is disabled: neither GUARDIAN_ADMIN_TOKEN nor CRON_SECRET is configured. The key-presence report is still available without ?probe=1&chat=1."
+  }
+);
+function authorizeDiagnosticsProbe(headers, env = process.env) {
+  const adminToken = String(env?.GUARDIAN_ADMIN_TOKEN ?? "").trim();
+  const cronSecret = String(env?.CRON_SECRET ?? "").trim();
+  if (!adminToken && !cronSecret) return LOCKED;
+  const presented = presentedToken(headers ?? {});
+  if (!presented) {
+    return {
+      ok: false,
+      status: 401,
+      code: "DIAGNOSTICS_UNAUTHORIZED",
+      message: "Probing requires the GUARDIAN_ADMIN_TOKEN bearer token (or the CRON_SECRET)."
+    };
+  }
+  if (adminToken && constantTimeEquals2(presented, adminToken)) {
+    return { ok: true, status: 200, code: "OK", message: "Administrator token accepted." };
+  }
+  if (cronSecret && constantTimeEquals2(presented, cronSecret)) {
+    return { ok: true, status: 200, code: "OK", message: "Schedule secret accepted." };
+  }
+  return {
+    ok: false,
+    status: 401,
+    code: "DIAGNOSTICS_UNAUTHORIZED",
+    message: "Probing requires the GUARDIAN_ADMIN_TOKEN bearer token (or the CRON_SECRET)."
+  };
+}
+function wantsPaidProbe(query) {
+  const flag = (value) => value === "1" || value === "true";
+  return flag(query?.probe) || flag(query?.chat);
+}
+
 // server/securityHeaders.ts
 var AR_CAMERA_ROUTE_PATTERN = /^\/(?:explore(?:\/(?:home|3d|ar))?)?\/?$/i;
 function isArCameraRoute(pathname) {
@@ -23632,7 +23947,7 @@ var serverStartedAt = Date.now();
 var processGuards = createFatalErrorHandler();
 process.on("uncaughtException", processGuards.onUncaughtException);
 process.on("unhandledRejection", processGuards.onUnhandledRejection);
-var __filename = fileURLToPath(import.meta.url);
+var __filename = fileURLToPath2(import.meta.url);
 var __dirname = path.dirname(__filename);
 var app = express5();
 app.disable("x-powered-by");
@@ -23711,6 +24026,34 @@ app.use((req, res, next) => {
   }
   next();
 });
+var fleetNovaChatLimit = createFleetRequestLimiter({
+  keyPrefix: "nova-chat",
+  rule: { limit: 15, windowMs: 6e4 },
+  code: "RATE_LIMITED",
+  message: "Too many NOVA requests. Please wait a moment and try again."
+});
+var fleetTranslateLimit = createFleetRequestLimiter({
+  keyPrefix: "translate",
+  rule: { limit: 15, windowMs: 6e4 },
+  code: "RATE_LIMITED",
+  message: "Too many translation requests. Please wait a moment and try again."
+});
+var fleetCommunityLimit = createFleetRequestLimiter({
+  keyPrefix: "community",
+  rule: { limit: 20, windowMs: 6e4 },
+  code: "RATE_LIMITED",
+  message: "Too many community requests. Please wait a moment and try again."
+});
+app.use((req, res, next) => {
+  const path2 = req.path.toLowerCase().replace(/\/$/, "");
+  if (NOVA_CHAT_PATHS.has(path2)) return void fleetNovaChatLimit(req, res, next);
+  if (path2 === "/api/translate") return void fleetTranslateLimit(req, res, next);
+  if (path2 === "/api/community") return void fleetCommunityLimit(req, res, next);
+  next();
+});
+console.log(
+  describeFleetLimiters([fleetNovaChatLimit, fleetTranslateLimit, fleetCommunityLimit])
+);
 app.use("/api/nasa-archive", rateLimit3({ windowMs: 6e4, max: 30, keyPrefix: "nasa-archive" }));
 app.use("/api/nova/diagnostics", rateLimit3({ windowMs: 6e4, max: 15, keyPrefix: "diagnostics" }));
 app.use("/api/observatory", rateLimit3({ windowMs: 6e4, max: 20, keyPrefix: "observatory" }));
@@ -23770,6 +24113,12 @@ app.get("/api/nova/diagnostics", async (req, res) => {
   try {
     const probe2 = req.query?.probe === "1" || req.query?.probe === "true";
     const chat = req.query?.chat === "1" || req.query?.chat === "true";
+    if (wantsPaidProbe(req.query)) {
+      const auth = authorizeDiagnosticsProbe({ ...req.headers }, process.env);
+      if (!auth.ok) {
+        return res.status(auth.status).json({ error: auth.message, code: auth.code });
+      }
+    }
     return res.json(await handleNovaDiagnostics({ probe: probe2, chat }));
   } catch {
     return res.status(500).json({ error: "Diagnostics could not run.", code: "INTERNAL_ERROR" });
@@ -23835,67 +24184,8 @@ data: ${JSON.stringify(data)}
   }
 };
 for (const path2 of NOVA_CHAT_PATHS) app.post(path2, novaChatHandler);
-var YOUTUBE_ID_RE = /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|shorts\/|watch\?(?:.*&)?v=|.*v=))([A-Za-z0-9_-]{11})/;
-function extractYouTubeId(url) {
-  const match = YOUTUBE_ID_RE.exec(url.trim());
-  return match ? match[1] : null;
-}
 async function fetchYoutubeDuration(videoId) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15e3);
-  try {
-    let response;
-    try {
-      response = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
-        signal: controller.signal,
-        headers: { "Accept-Language": "en-US,en;q=0.9", "Accept": "text/html" }
-      });
-    } catch (failure2) {
-      const aborted = failure2 instanceof Error && failure2.name === "AbortError";
-      throw new Error(aborted ? "youtube-timeout" : "youtube-unreachable");
-    }
-    if (response.status === 404 || response.status === 410) throw new Error("video-not-found");
-    if (!response.ok) throw new Error("youtube-unavailable");
-    const html = await response.text();
-    const lengthSeconds = parseYoutubeDuration(html);
-    if (!lengthSeconds || lengthSeconds <= 0) throw new Error("video-not-found");
-    return lengthSeconds;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-function parseYoutubeDuration(html) {
-  const candidates = [];
-  const marker = "ytInitialPlayerResponse";
-  const start = html.indexOf(marker);
-  if (start !== -1) {
-    const after = html.slice(start + marker.length);
-    const brace = after.indexOf("{");
-    if (brace !== -1) {
-      let depth = 0;
-      let end = -1;
-      for (let i = brace; i < after.length; i++) {
-        if (after[i] === "{") depth++;
-        else if (after[i] === "}") {
-          depth--;
-          if (depth === 0) {
-            end = i;
-            break;
-          }
-        }
-      }
-      if (end !== -1) candidates.push(after.slice(brace, brace + end + 1));
-    }
-  }
-  const iso = html.match(/"lengthSeconds"\s*:\s*"?(\d+)"?/);
-  if (iso) return Number(iso[1]);
-  for (const blob of candidates) {
-    const direct = blob.match(/"lengthSeconds"\s*:\s*(\d+)/);
-    if (direct) return Number(direct[1]);
-    const micro = blob.match(/"lengthSeconds"\s*:\s*"?(\d+)"?/);
-    if (micro) return Number(micro[1]);
-  }
-  return null;
+  return resolveYoutubeDuration(videoId);
 }
 app.get("/api/youtube/meta", async (req, res) => {
   const { url } = req.query;
@@ -23909,8 +24199,9 @@ app.get("/api/youtube/meta", async (req, res) => {
     return;
   }
   try {
-    const durationSeconds2 = await fetchYoutubeDuration(videoId);
-    res.json({ videoId, durationSeconds: durationSeconds2 });
+    const { durationSeconds: durationSeconds2, source } = await fetchYoutubeDuration(videoId);
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.json({ videoId, durationSeconds: durationSeconds2, source });
   } catch (failure2) {
     const reason = failure2 instanceof Error ? failure2.message : "";
     if (reason === "video-not-found") {
@@ -23963,11 +24254,19 @@ app.use((error, req, res, next) => {
   });
 });
 async function startServer() {
-  const isProduction = process.env.NODE_ENV === "production" || process.env.npm_lifecycle_event === "start" || process.env.PORT !== void 0 && process.env.PORT !== "3000";
   const distPath = path.resolve(__dirname, "dist");
   const indexHtmlPath = path.resolve(distPath, "index.html");
-  if (isProduction && fs.existsSync(indexHtmlPath)) {
-    console.log(`[Production] Serving static build assets from: ${distPath}`);
+  const serveMode = resolveServeMode({ nodeEnv: process.env.NODE_ENV, argv: process.argv });
+  const hasBuild = fs.existsSync(indexHtmlPath);
+  console.log(describeServeMode(serveMode, hasBuild, String(PORT)));
+  const isStatic = serveMode === "static";
+  if (isStatic && !hasBuild) {
+    console.error("[Static] dist/index.html is missing. Run `npm run build` before serving the static build.");
+    process.exitCode = 1;
+    return;
+  }
+  if (isStatic) {
+    console.log(`[Static] Serving static build assets from: ${distPath}`);
     app.use(express5.static(distPath, {
       setHeaders(res, file) {
         if (path.extname(file).toLowerCase() === ".usdz") res.setHeader("Content-Type", "model/vnd.usdz+pr");
@@ -24001,7 +24300,7 @@ async function startServer() {
   process.on("SIGTERM", () => handleShutdown("SIGTERM"));
   process.on("SIGINT", () => handleShutdown("SIGINT"));
 }
-var isDirectExecution = !!process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+var isDirectExecution = !!process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath2(import.meta.url);
 if (isDirectExecution) {
   startServer();
 }

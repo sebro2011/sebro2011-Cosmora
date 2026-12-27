@@ -20,6 +20,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import express from 'express';
 
 import { createForgeRouter } from '../server/forgeRoutes.ts';
@@ -497,4 +498,52 @@ test('sanitiseUrl strips every credential parameter spelling', () => {
   );
   assert.equal(sanitiseUrl('https://example.org/x?key=SECRET&a=1'), 'https://example.org/x?a=1');
   assert.equal(sanitiseUrl('not a url?api_key=SECRET'), 'not a url');
+});
+
+/* ------------------------- deployment: fonts and bundle ---------------------- */
+
+test('vercel.json declares the Forge font glob exactly once and keeps maxDuration', () => {
+  const raw = fs.readFileSync(new URL('../vercel.json', import.meta.url), 'utf8');
+  // JSON.parse silently keeps the last duplicate key, which is how the
+  // includeFiles glob was lost in production while every test still passed.
+  const functionsKeys = raw.match(/^\s*"functions"\s*:/gm) ?? [];
+  assert.equal(functionsKeys.length, 1, 'vercel.json must contain exactly one "functions" key');
+  const config = JSON.parse(raw);
+  assert.equal(
+    config.functions['api/index.js'].includeFiles,
+    'server/forge/fonts/*.ttf',
+    'the Forge fonts must ship with the function',
+  );
+  assert.equal(config.functions['api/index.js'].maxDuration, 30);
+});
+
+test('Forge fonts resolve from the module URL, not the process working directory', async () => {
+  const { fontCandidates, readFontBytes } = await import('../server/forge/pdf.ts');
+  const candidates = fontCandidates('latin');
+  assert.ok(candidates.length >= 2);
+  assert.ok(
+    candidates.every((path) => path.endsWith('server/forge/fonts/latin.ttf')),
+    'candidates are repository-relative font paths',
+  );
+
+  const cwd = process.cwd();
+  process.chdir(os.tmpdir());
+  try {
+    const bytes = readFontBytes('latin');
+    assert.ok(bytes.length > 1000, 'the bundled latin font is readable from a foreign CWD');
+    for (const file of ['sinhala', 'tamil']) {
+      assert.ok(readFontBytes(file).length > 1000, `${file} font is readable`);
+    }
+  } finally {
+    process.chdir(cwd);
+  }
+});
+
+test('a missing font fails with a message that names the deployment fix', async () => {
+  const { readFontBytes } = await import('../server/forge/pdf.ts');
+  assert.throws(() => readFontBytes('noto-sans-klingon'), (error) => {
+    assert.match(error.message, /FORGE_FONT_MISSING/);
+    assert.match(error.message, /includeFiles/);
+    return true;
+  });
 });

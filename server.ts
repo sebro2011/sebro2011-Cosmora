@@ -2,9 +2,12 @@ import express, { type NextFunction, type Request as ExpressRequest, type Reques
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import { describeServeMode, resolveServeMode } from './server/serveMode.ts';
 import { fileURLToPath } from 'url';
 import { decideCors, parseAllowHosts, platformHosts } from './server/cors.ts';
 import { createRateLimiter } from './server/requestRateLimit.ts';
+import { createFleetRequestLimiter, describeFleetLimiters } from './server/fleetRequestLimit.ts';
+import { extractYouTubeId, parseYoutubeDuration, resolveYoutubeDuration } from './server/youtubeMeta.ts';
 
 import { GoogleGenAI } from '@google/genai';
 import { observatory } from './server/observatory.ts';
@@ -22,6 +25,7 @@ import { forgeRouter } from './server/forgeRoutes.ts';
 import { createLifeRouter } from './server/life/router.js';
 import { mountGuardian } from './server/guardian/routes.ts';
 import { createFatalErrorHandler } from './server/processGuards.ts';
+import { authorizeDiagnosticsProbe, wantsPaidProbe } from './server/diagnosticsAuth.js';
 import { buildPermissionsPolicy, securityHeaders } from './server/securityHeaders.ts';
 import { parseTrustProxy } from './server/trustProxy.ts';
 import { classifyServerError, createLogger, resolveRequestId } from './server/observability.ts';
@@ -171,6 +175,40 @@ app.use((req, res, next) => {
   next();
 });
 
+// The same budget, in the fleet-wide store, for the three families that spend
+// real money. The in-process limiter above answers the fast 429; this one is
+// what actually holds when several instances are warm at once. Both are
+// configured from one place so a route cannot be limited in one and forgotten
+// in the other.
+const fleetNovaChatLimit = createFleetRequestLimiter({
+  keyPrefix: 'nova-chat',
+  rule: { limit: 15, windowMs: 60_000 },
+  code: 'RATE_LIMITED',
+  message: 'Too many NOVA requests. Please wait a moment and try again.',
+});
+const fleetTranslateLimit = createFleetRequestLimiter({
+  keyPrefix: 'translate',
+  rule: { limit: 15, windowMs: 60_000 },
+  code: 'RATE_LIMITED',
+  message: 'Too many translation requests. Please wait a moment and try again.',
+});
+const fleetCommunityLimit = createFleetRequestLimiter({
+  keyPrefix: 'community',
+  rule: { limit: 20, windowMs: 60_000 },
+  code: 'RATE_LIMITED',
+  message: 'Too many community requests. Please wait a moment and try again.',
+});
+app.use((req, res, next) => {
+  const path = req.path.toLowerCase().replace(/\/$/, '');
+  if (NOVA_CHAT_PATHS.has(path)) return void fleetNovaChatLimit(req, res, next);
+  if (path === '/api/translate') return void fleetTranslateLimit(req, res, next);
+  if (path === '/api/community') return void fleetCommunityLimit(req, res, next);
+  next();
+});
+console.log(
+  describeFleetLimiters([fleetNovaChatLimit, fleetTranslateLimit, fleetCommunityLimit]),
+);
+
 // ====================================================
 app.use('/api/nasa-archive', rateLimit({windowMs:60_000,max:30,keyPrefix:'nasa-archive'}));
 app.use('/api/nova/diagnostics', rateLimit({windowMs:60_000,max:15,keyPrefix:'diagnostics'}));
@@ -248,6 +286,10 @@ app.get('/api/nova/config', (_req, res) => {
 
 // Per-provider reachability. `?probe=1` performs one one-token request against each
 // configured provider and reports a redacted reason when it fails.
+//
+// The plain report is public and free. Probing spends provider quota (and
+// `?chat=1` spends real tokens), so it requires the operator credentials from
+// server/diagnosticsAuth.ts — never an anonymous query string.
 app.get('/api/nova/diagnostics', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -256,6 +298,12 @@ app.get('/api/nova/diagnostics', async (req, res) => {
     // `?chat=1` runs the real chat handler once per configured provider, so the
     // report says whether a *completion* works, not just whether a host answers.
     const chat = req.query?.chat === '1' || req.query?.chat === 'true';
+    if (wantsPaidProbe(req.query as Record<string, unknown>)) {
+      const auth = authorizeDiagnosticsProbe({ ...(req.headers as Record<string, unknown>) }, process.env);
+      if (!auth.ok) {
+        return res.status(auth.status).json({ error: auth.message, code: auth.code });
+      }
+    }
     return res.json(await handleNovaDiagnostics({ probe, chat }));
   } catch {
     return res.status(500).json({ error: 'Diagnostics could not run.', code: 'INTERNAL_ERROR' });
@@ -335,72 +383,16 @@ for (const path of NOVA_CHAT_PATHS) app.post(path, novaChatHandler);
 // can validate length before upload. The key (if any) stays server-side;
 // no credentials are ever returned to the browser.
 // ====================================================
-const YOUTUBE_ID_RE = /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|shorts\/|watch\?(?:.*&)?v=|.*v=))([A-Za-z0-9_-]{11})/;
-
-export function extractYouTubeId(url: string): string | null {
-  const match = YOUTUBE_ID_RE.exec(url.trim());
-  return match ? match[1] : null;
-}
+/** Re-exported so existing importers and tests keep one entry point. */
+export { extractYouTubeId, parseYoutubeDuration };
 
 /**
- * Three different failures used to collapse into one: a deleted video, an
- * unreachable upstream and a slow upstream all came back as 404 "fetch failed".
- * They are now distinct so the caller can tell "this video is gone" from
- * "we could not ask YouTube".
+ * Duration lookup: cache → Data API v3 (when YOUTUBE_API_KEY is set) → watch
+ * page. The failures stay distinct — a deleted video, an unreachable upstream
+ * and a slow upstream must not all read as "not found".
  */
-async function fetchYoutubeDuration(videoId: string): Promise<number> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  try {
-    let response: Response;
-    try {
-      response = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
-        signal: controller.signal,
-        headers: { 'Accept-Language': 'en-US,en;q=0.9', 'Accept': 'text/html' }
-      });
-    } catch (failure) {
-      const aborted = failure instanceof Error && failure.name === 'AbortError';
-      throw new Error(aborted ? 'youtube-timeout' : 'youtube-unreachable');
-    }
-    if (response.status === 404 || response.status === 410) throw new Error('video-not-found');
-    if (!response.ok) throw new Error('youtube-unavailable');
-    const html = await response.text();
-    const lengthSeconds = parseYoutubeDuration(html);
-    if (!lengthSeconds || lengthSeconds <= 0) throw new Error('video-not-found');
-    return lengthSeconds;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-// ytInitialPlayerResponse is embedded in the watch page HTML; lengthSeconds lives
-// under videoDetails or microformat.playerMetadata depending on the page variant.
-export function parseYoutubeDuration(html: string): number | null {
-  const candidates: string[] = [];
-  const marker = 'ytInitialPlayerResponse';
-  const start = html.indexOf(marker);
-  if (start !== -1) {
-    const after = html.slice(start + marker.length);
-    const brace = after.indexOf('{');
-    if (brace !== -1) {
-      let depth = 0; let end = -1;
-      for (let i = brace; i < after.length; i++) {
-        if (after[i] === '{') depth++;
-        else if (after[i] === '}') { depth--; if (depth === 0) { end = i; break; } }
-      }
-      if (end !== -1) candidates.push(after.slice(brace, brace + end + 1));
-    }
-  }
-  // Fallback microformat duration (ISO 8601 PT#M#S)
-  const iso = html.match(/"lengthSeconds"\s*:\s*"?(\d+)"?/);
-  if (iso) return Number(iso[1]);
-  for (const blob of candidates) {
-    const direct = blob.match(/"lengthSeconds"\s*:\s*(\d+)/);
-    if (direct) return Number(direct[1]);
-    const micro = blob.match(/"lengthSeconds"\s*:\s*"?(\d+)"?/);
-    if (micro) return Number(micro[1]);
-  }
-  return null;
+async function fetchYoutubeDuration(videoId: string) {
+  return resolveYoutubeDuration(videoId);
 }
 
 app.get('/api/youtube/meta', async (req, res) => {
@@ -409,8 +401,11 @@ app.get('/api/youtube/meta', async (req, res) => {
   const videoId = extractYouTubeId(url);
   if (!videoId) { res.status(400).json({ error: 'invalid youtube url', code: 'invalid-url' }); return; }
   try {
-    const durationSeconds = await fetchYoutubeDuration(videoId);
-    res.json({ videoId, durationSeconds });
+    const { durationSeconds, source } = await fetchYoutubeDuration(videoId);
+    // `source` tells the client whether this came from memory, the Data API or
+    // the watch page, so a slow scrape is visible instead of mysterious.
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.json({ videoId, durationSeconds, source });
   } catch (failure) {
     const reason = failure instanceof Error ? failure.message : '';
     if (reason === 'video-not-found') {
@@ -494,18 +489,25 @@ app.use((error: unknown, req: ExpressRequest, res: ExpressResponse, next: NextFu
   });
 });
 
-// Setup Vite middleware in dev or static files in production
+// Setup Vite middleware in dev or static files in production.
+// The choice is explicit (`NODE_ENV=production` or `--static`); the port is
+// never used as a proxy for it — see server/serveMode.ts.
 async function startServer() {
-  const isProduction = 
-    process.env.NODE_ENV === 'production' || 
-    process.env.npm_lifecycle_event === 'start' || 
-    (process.env.PORT !== undefined && process.env.PORT !== '3000');
-
   const distPath = path.resolve(__dirname, 'dist');
   const indexHtmlPath = path.resolve(distPath, 'index.html');
+  const serveMode = resolveServeMode({ nodeEnv: process.env.NODE_ENV, argv: process.argv });
+  const hasBuild = fs.existsSync(indexHtmlPath);
+  console.log(describeServeMode(serveMode, hasBuild, String(PORT)));
 
-  if (isProduction && fs.existsSync(indexHtmlPath)) {
-    console.log(`[Production] Serving static build assets from: ${distPath}`);
+  const isStatic = serveMode === 'static';
+  if (isStatic && !hasBuild) {
+    console.error('[Static] dist/index.html is missing. Run `npm run build` before serving the static build.');
+    process.exitCode = 1;
+    return;
+  }
+
+  if (isStatic) {
+    console.log(`[Static] Serving static build assets from: ${distPath}`);
     app.use(express.static(distPath, {
       setHeaders(res, file) {
         // iOS Quick Look needs the USDZ media type. Express 4 otherwise sends
