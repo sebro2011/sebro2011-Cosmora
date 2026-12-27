@@ -9,6 +9,7 @@ import {
   AdaptiveEvents,
   PerformanceMonitor,
 } from '@react-three/drei';
+import { subscribeToCameraVoiceActions } from '../lib/cameraCommands';
 import DynamicStarfield from './DynamicStarfield.jsx';
 import { FallbackPlanet, ModelErrorBoundary } from './FallbackPlanet.jsx';
 import SpaceEnvironment from '../three/lighting/SpaceEnvironment';
@@ -1179,6 +1180,20 @@ function CelestialLab3D({ lang = 'en' }) {
   const handleResetCamera = useCallback(() => {
     resetCameraHandlerRef.current?.();
   }, []);
+
+  // Voice commands use the same controls and reset handler as the visible
+  // 3D lab buttons. The cleanup prevents actions reaching an unmounted lab.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    return subscribeToCameraVoiceActions(
+      window,
+      () => controlsRef.current,
+      {
+        onToggleRotation: () => setAutoRotate((value) => !value),
+        onReset: handleResetCamera,
+      },
+    );
+  }, [handleResetCamera]);
 
   const handleTogglePost = useCallback(() => {
     setPostUserOverridden(true);

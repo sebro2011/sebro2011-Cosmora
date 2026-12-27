@@ -2,236 +2,225 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { getVoiceFallbackMessage } from '../lib/voiceFallback.ts';
+import { getVoiceCommandNotice, parseVoiceCommand } from '../lib/voiceCommands.ts';
 
 /**
- * Command matching dictionary for multilingual voice control
- * English, Sinhala (සිංහල), Tamil (தமிழ்)
+ * Browser speech recognition for one command at a time.
+ *
+ * Interim transcripts are shown to the user, but only a final result is
+ * executed. This prevents a single phrase such as "Mars" from navigating
+ * repeatedly while the browser is still refining its transcript.
  */
-const VOICE_COMMANDS = {
-  // Navigation targets
-  nav_mars: {
-    patterns: ['mars', 'go to mars', 'show mars', 'අඟහරු', 'අගහරු', 'செவ்வாய்'],
-    target: 'mars',
-    type: 'navigate',
-    label: 'Mars Target'
-  },
-  nav_iss: {
-    patterns: ['iss', 'space station', 'station', 'මධ්‍යස්ථානය', 'මධ්යස්ථානය', 'අයිඑස්එස්', 'விண்வெளி நிலையம்', 'ஐஎஸ்எஸ்'],
-    target: 'iss',
-    type: 'navigate',
-    label: 'ISS Tracker'
-  },
-  nav_sun: {
-    patterns: ['sun', 'solar', 'go to sun', 'ඉර', 'සූර්යයා', 'சூரியன்'],
-    target: 'sun',
-    type: 'navigate',
-    label: 'Solar Weather'
-  },
-  nav_earth: {
-    patterns: ['earth', 'epic', 'home planet', 'පෘථිවිය', 'ලෝකය', 'பூமி'],
-    target: 'epic',
-    type: 'navigate',
-    label: 'EPIC Earth'
-  },
-  nav_earthlab: {
-    patterns: ['earth lab', 'earth intelligence', 'climate', 'weather', 'rainfall', 'temperature', 'පෘථිවි පරීක්ෂණාගාරය', 'දේශගුණය', 'வானிலை', 'பூமி ஆய்வகம்'],
-    target: 'earthlab',
-    type: 'navigate',
-    label: 'Earth Intelligence Lab'
-  },
-  nav_exoplanets: {
-    patterns: ['exoplanet', 'exoplanets', 'alien planet', 'බාහිර ග්‍රහලෝක', 'පුදුම ග්‍රහලෝක', 'புறக்கோள்கள்'],
-    target: 'exoplanets',
-    type: 'navigate',
-    label: 'Exoplanet Lab'
-  },
-  nav_asteroids: {
-    patterns: ['asteroid', 'asteroids', 'meteor', 'ග්‍රහක', 'ඇස්ටරොයිඩ්', 'சிறுகோள்'],
-    target: 'asteroids',
-    type: 'navigate',
-    label: 'Asteroid Radar'
-  },
-  nav_apod: {
-    patterns: ['apod', 'astronomy picture', 'picture of the day', 'photo', 'ඡායාරූපය', 'දවසේ පින්තූරය', 'படம்'],
-    target: 'apod',
-    type: 'navigate',
-    label: 'Cosmic APOD'
-  },
-  nav_quiz: {
-    patterns: ['quiz', 'trivia', 'game', 'space quiz', 'ප්‍රශ්නාවලිය', 'තරඟය', 'வினாடி வினா'],
-    target: 'quiz',
-    type: 'navigate',
-    label: 'Space Quiz'
-  },
-
-  // 3D Camera & Viewport Actions
-  action_rotate: {
-    patterns: ['rotate', 'spin', 'auto rotate', 'turn', 'කැරකෙන්න', 'කරකවන්න', 'சுழற்று'],
-    action: 'rotate',
-    type: 'camera',
-    label: 'Toggle Rotation'
-  },
-  action_reset: {
-    patterns: ['reset', 'reset view', 'home view', 'center', 'මුල් තත්වයට', 'යළි පිහිටුවන්න', 'மீட்டமை'],
-    action: 'reset',
-    type: 'camera',
-    label: 'Reset Camera'
-  },
-  action_zoom_in: {
-    patterns: ['zoom in', 'closer', 'enlarge', 'zoom', 'විශාලනය', 'ළංවන්න', 'பெரிதாக்கு'],
-    action: 'zoom_in',
-    type: 'camera',
-    label: 'Zoom In'
-  },
-  action_zoom_out: {
-    patterns: ['zoom out', 'farther', 'back out', 'කුඩා කරන්න', 'ඈත් වන්න', 'சிறிதாக்கு'],
-    action: 'zoom_out',
-    type: 'camera',
-    label: 'Zoom Out'
-  }
-};
-
-/**
- * useVoiceNavigation
- * Standalone browser-native voice control hook using Web Speech API
- * 
- * @param {Object} options
- * @param {(target: string, command: Object) => void} [options.onNavigate]
- * @param {(action: string, command: Object) => void} [options.onCameraAction]
- * @param {string} [options.lang='en-US']
- */
-export function useVoiceNavigation({ onNavigate, onCameraAction, lang = 'en-US' } = {}) {
+export function useVoiceNavigation({ onNavigate, onCameraAction, onOpenChat, lang = 'en-US' } = {}) {
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [lastCommand, setLastCommand] = useState(null);
   const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
   const [supported, setSupported] = useState(false);
 
   const recognitionRef = useRef(null);
   const manualStopRef = useRef(false);
+  const listeningRef = useRef(false);
+  const finalHandledRef = useRef(false);
+  const callbacksRef = useRef({ onNavigate, onCameraAction, onOpenChat });
+  callbacksRef.current = { onNavigate, onCameraAction, onOpenChat };
 
-  // Initialize SpeechRecognition on client
+  const updateListening = useCallback((value) => {
+    listeningRef.current = value;
+    setIsListening(value);
+  }, []);
+
+  const executeCommand = useCallback((command) => {
+    setLastCommand(command);
+    setNotice(null);
+    setError(null);
+    const callbacks = callbacksRef.current;
+    if (command.type === 'navigate' && command.target) {
+      callbacks.onNavigate?.(command.target, command);
+    } else if (command.type === 'camera' && command.action) {
+      callbacks.onCameraAction?.(command.action, command);
+    } else if (command.type === 'chat') {
+      callbacks.onOpenChat?.();
+    }
+  }, []);
+
+  const clearFeedback = useCallback(() => {
+    setTranscript('');
+    setLastCommand(null);
+    setError(null);
+    setNotice(null);
+  }, []);
+
+  const stopListening = useCallback(() => {
+    manualStopRef.current = true;
+    finalHandledRef.current = true;
+    const recognition = recognitionRef.current;
+    if (recognition) {
+      try { recognition.stop(); } catch (_) { /* already stopped */ }
+    }
+    updateListening(false);
+  }, [updateListening]);
+
+  /** Shared by speech results and the keyboard fallback in FloatingVoiceControl. */
+  const runCommand = useCallback((text) => {
+    const value = String(text ?? '').trim();
+    if (!value) return false;
+    if (listeningRef.current) stopListening();
+    setTranscript(value);
+    const command = parseVoiceCommand(value);
+    if (!command) {
+      setLastCommand(null);
+      setError(null);
+      setNotice(getVoiceCommandNotice('unknown-command', lang));
+      return false;
+    }
+    executeCommand(command);
+    return true;
+  }, [executeCommand, lang, stopListening]);
+
+  const startListening = useCallback(() => {
+    const recognition = recognitionRef.current;
+    if (!recognition) {
+      setNotice(null);
+      setError(getVoiceFallbackMessage('unsupported', lang));
+      return;
+    }
+    if (listeningRef.current) return;
+
+    manualStopRef.current = false;
+    finalHandledRef.current = false;
+    setTranscript('');
+    setLastCommand(null);
+    setNotice(null);
+    setError(null);
+    try {
+      recognition.lang = lang;
+      recognition.start();
+      updateListening(true);
+    } catch (err) {
+      updateListening(false);
+      const name = err && typeof err === 'object' && 'name' in err ? String(err.name) : 'unknown';
+      // Some browsers throw InvalidStateError when a previous session is still
+      // winding down. Treat that as an active session rather than an error.
+      if (name === 'InvalidStateError') {
+        updateListening(true);
+        return;
+      }
+      setError(getVoiceFallbackMessage(name, lang));
+    }
+  }, [lang, updateListening]);
+
+  const toggleListening = useCallback(() => {
+    if (listeningRef.current) stopListening();
+    else startListening();
+  }, [startListening, stopListening]);
+
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return undefined;
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setSupported(false);
-      return;
+      updateListening(false);
+      return undefined;
     }
 
     setSupported(true);
+    updateListening(false);
     const recognition = new SpeechRecognition();
-    recognition.continuous = true;
+    recognition.continuous = false;
     recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
     recognition.lang = lang;
     recognitionRef.current = recognition;
+    let alive = true;
 
     recognition.onstart = () => {
-      setIsListening(true);
+      if (!alive || manualStopRef.current) {
+        updateListening(false);
+        return;
+      }
+      finalHandledRef.current = false;
+      updateListening(true);
       setError(null);
     };
 
     recognition.onresult = (event) => {
-      let currentTranscript = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const item = event.results[i];
-        currentTranscript += item[0].transcript;
+      if (!alive || manualStopRef.current) return;
+      let interim = '';
+      let final = '';
+      for (let index = 0; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        const text = result?.[0]?.transcript || '';
+        if (result.isFinal) final += ` ${text}`;
+        else interim += ` ${text}`;
       }
+      setTranscript(`${final} ${interim}`.trim());
 
-      const cleanTranscript = currentTranscript.trim().toLowerCase();
-      setTranscript(cleanTranscript);
-
-      // Parse transcript against VOICE_COMMANDS
-      for (const [cmdKey, cmd] of Object.entries(VOICE_COMMANDS)) {
-        for (const pattern of cmd.patterns) {
-          if (cleanTranscript.includes(pattern.toLowerCase())) {
-            setLastCommand({ ...cmd, key: cmdKey, matchedPattern: pattern });
-            
-            if (cmd.type === 'navigate' && onNavigate) {
-              onNavigate(cmd.target, cmd);
-            } else if (cmd.type === 'camera' && onCameraAction) {
-              onCameraAction(cmd.action, cmd);
-            }
-            break;
-          }
-        }
+      // A final result is an intent, not a live transcript update. Execute the
+      // first new final result once and ignore subsequent interim events.
+      if (finalHandledRef.current) return;
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        if (!result.isFinal) continue;
+        const text = result?.[0]?.transcript?.trim();
+        if (!text) continue;
+        finalHandledRef.current = true;
+        runCommand(text);
+        break;
       }
     };
 
     recognition.onerror = (event) => {
-      if (event.error === 'no-speech') {
-        // Benign silence timeout
+      if (!alive) return;
+      if (manualStopRef.current) {
+        updateListening(false);
         return;
       }
+      if (event.error === 'no-speech') {
+        setNotice(getVoiceCommandNotice('no-speech', lang));
+        updateListening(false);
+        return;
+      }
+      if (event.error === 'aborted' && manualStopRef.current) {
+        updateListening(false);
+        return;
+      }
+      setNotice(null);
       setError(getVoiceFallbackMessage(event.error, lang));
-      setIsListening(false);
+      updateListening(false);
     };
 
     recognition.onend = () => {
-      // Auto-restart if not manually stopped
-      if (!manualStopRef.current && isListening) {
-        try {
-          recognition.start();
-        } catch (_) {
-          setIsListening(false);
-        }
-      } else {
-        setIsListening(false);
-      }
+      if (alive) updateListening(false);
     };
 
     return () => {
+      alive = false;
       manualStopRef.current = true;
-      try {
-        recognition.stop();
-      } catch (_) {}
+      recognition.onstart = null;
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      try { recognition.abort(); } catch (_) { /* already closed */ }
+      if (recognitionRef.current === recognition) recognitionRef.current = null;
+      listeningRef.current = false;
     };
-  }, [lang, onNavigate, onCameraAction]);
-
-  const startListening = useCallback(() => {
-    if (!recognitionRef.current) {
-      setError(getVoiceFallbackMessage('unsupported', lang));
-      return;
-    }
-    manualStopRef.current = false;
-    setError(null);
-    try {
-      recognitionRef.current.start();
-      setIsListening(true);
-    } catch (err) {
-      const name = err instanceof Error ? err.name : 'unknown';
-      setError(getVoiceFallbackMessage(name, lang));
-      setIsListening(false);
-    }
-  }, [lang]);
-
-  const stopListening = useCallback(() => {
-    if (!recognitionRef.current) return;
-    manualStopRef.current = true;
-    try {
-      recognitionRef.current.stop();
-    } catch (_) {}
-    setIsListening(false);
-  }, []);
-
-  const toggleListening = useCallback(() => {
-    if (isListening) {
-      stopListening();
-    } else {
-      startListening();
-    }
-  }, [isListening, startListening, stopListening]);
+  }, [lang, runCommand, updateListening]);
 
   return {
     isListening,
     transcript,
     lastCommand,
     error,
+    notice,
     supported,
     toggleListening,
     startListening,
-    stopListening
+    stopListening,
+    runCommand,
+    clearFeedback,
   };
 }
 
