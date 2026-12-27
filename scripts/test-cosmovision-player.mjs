@@ -657,4 +657,35 @@ test('native mode releases autoplay and exposes retry and external links outside
   } finally { await view.unmount(); }
 });
 
+test('speed choices come from the player and change only after confirmation', async () => {
+  resetCalls();
+  const originalPlayer = playerClass;
+  let instance, view;
+  playerClass = class extends StubYoutubePlayer {
+    constructor(...args) { super(...args); instance = this; }
+    getAvailablePlaybackRates() { return [0.5, 1, 1.5]; }
+    getPlaybackRate() { return this.speed ?? 1; }
+    setPlaybackRate(value) { this.requested = value; }
+  };
+  try {
+    view = await mount();
+    const select = view.host.querySelector('.cv-speed');
+    assert.deepEqual([...select.options].map(option => option.value), ['0.5', '1', '1.5']);
+    await act(async () => {
+      select.value = '1.5';
+      select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.equal(instance.requested, 1.5);
+    assert.equal(select.value, '1');
+    await act(async () => {
+      instance.speed = 1.5;
+      instance.options.events.onPlaybackRateChange({ target: instance, data: 1.5 });
+    });
+    assert.equal(select.value, '1.5');
+  } finally {
+    playerClass = originalPlayer;
+    await view?.unmount();
+  }
+});
+
 test.after(() => { dom.window.close(); });

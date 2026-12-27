@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useMemo, useEffect, useCallback, memo } from 'react';
+import { useCameraPreview } from '../hooks/useCameraPreview';
 import { GlassModal } from '../ui/GlassModal';
 import { 
   Sparkles, 
@@ -384,12 +385,11 @@ function ARStarMap({ lang = 'en', onSelectTarget = null }) {
   const [targetConstellationId, setTargetConstellationId] = useState('orion');
 
   // Camera State — strictly opt-in via explicit user gesture
-  const [isCameraActive, setIsCameraActive] = useState(false);
-  const [cameraStatus, setCameraStatus] = useState('idle'); // 'idle' | 'requesting' | 'active' | 'denied' | 'unsupported' | 'error'
-  const [cameraFacing, setCameraFacing] = useState('environment'); // 'environment' (back) | 'user' (front)
-  const [cameraError, setCameraError] = useState(null);
-  const [isTorchSupported, setIsTorchSupported] = useState(false);
-  const [isTorchOn, setIsTorchOn] = useState(false);
+  const {
+    videoRef, cameraStreamRef, cameraStatus, isCameraActive, startCamera, stopCamera,
+    isTorchSupported, isTorchOn, setIsTorchOn,
+  } = useCameraPreview();
+  const [cameraFacing, setCameraFacing] = useState('environment');
   const [snapshotDataUrl, setSnapshotDataUrl] = useState(null);
   const [isCapturing, setIsCapturing] = useState(false);
   const [showDossierModal, setShowDossierModal] = useState(false);
@@ -399,10 +399,7 @@ function ARStarMap({ lang = 'en', onSelectTarget = null }) {
   const dragStartRef = useRef({ x: 0, y: 0, startHeading: 0, startPitch: 0 });
 
   // DOM & Resource Refs
-  const videoRef = useRef(null);
   const viewfinderRef = useRef(null);
-  const cameraStreamRef = useRef(null);
-  const isMountedRef = useRef(true);
   const prevAlignedRef = useRef(false);
   const audioCtxRef = useRef(null);
 
@@ -420,97 +417,6 @@ function ARStarMap({ lang = 'en', onSelectTarget = null }) {
     return CONSTELLATIONS.find(c => c.id === targetConstellationId) || CONSTELLATIONS[0];
   }, [targetConstellationId]);
 
-  // Stop Camera and release all WebRTC media tracks cleanly
-  const stopCamera = useCallback(() => {
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach(track => track.stop());
-      cameraStreamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setIsCameraActive(false);
-    setIsTorchSupported(false);
-    setIsTorchOn(false);
-  }, []);
-
-  // Start Real AR Camera Stream — called ONLY from explicit user interaction
-  const startCamera = useCallback(async (facingMode = 'environment') => {
-    setCameraError(null);
-
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach(track => track.stop());
-      cameraStreamRef.current = null;
-    }
-
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function'
-    ) {
-      setIsCameraActive(false);
-      setCameraStatus('unsupported');
-      setCameraError('unsupported');
-      return;
-    }
-
-    setCameraStatus('requesting');
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: { ideal: facingMode },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 }
-        }
-      });
-
-      // If the component unmounted while the permission dialog was open, stop tracks immediately.
-      if (!isMountedRef.current) {
-        stream.getTracks().forEach(track => track.stop());
-        return;
-      }
-
-      cameraStreamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        const playResult = videoRef.current.play?.();
-        if (playResult && typeof playResult.catch === 'function') {
-          playResult.catch(() => {});
-        }
-      }
-
-      // Check for flashlight/torch capability on active video track
-      const videoTrack = stream.getVideoTracks()[0];
-      if (videoTrack) {
-        const capabilities = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
-        setIsTorchSupported(Boolean(capabilities && capabilities.torch));
-      }
-
-      setIsCameraActive(true);
-      setCameraStatus('active');
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      console.warn('Real AR Camera access failed or denied:', err);
-      const errName = err && typeof err.name === 'string' ? err.name : '';
-      const isDenied =
-        errName === 'NotAllowedError' ||
-        errName === 'PermissionDeniedError' ||
-        errName === 'SecurityError';
-      const isUnsupported =
-        errName === 'NotFoundError' ||
-        errName === 'DevicesNotFoundError' ||
-        errName === 'OverconstrainedError';
-
-      setIsCameraActive(false);
-      setIsTorchSupported(false);
-      setIsTorchOn(false);
-      setCameraStatus(isDenied ? 'denied' : isUnsupported ? 'unsupported' : 'error');
-      setCameraError(isDenied ? 'denied' : isUnsupported ? 'unsupported' : (err?.message || 'error'));
-    }
-  }, []);
-
   // Explicitly enter Live AR setup view (does NOT auto-request camera permission)
   const handleEnterRealArMode = useCallback(() => {
     setArMode('real_ar');
@@ -519,8 +425,6 @@ function ARStarMap({ lang = 'en', onSelectTarget = null }) {
   // Explicitly exit Live AR mode: stop all media tracks and return to 360° Sky Dome
   const handleExitRealArMode = useCallback(() => {
     stopCamera();
-    setCameraError(null);
-    setCameraStatus('idle');
     setArMode('sky_dome');
   }, [stopCamera]);
 
@@ -547,15 +451,6 @@ function ARStarMap({ lang = 'en', onSelectTarget = null }) {
       startCamera(nextFacing);
     }
   };
-
-  // Cleanup-only lifecycle: NEVER auto-start camera on mount; always release tracks on unmount.
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      stopCamera();
-    };
-  }, [stopCamera]);
 
   // Device Orientation Listener (Gyroscope + Compass)
   useEffect(() => {
@@ -1082,6 +977,7 @@ function ARStarMap({ lang = 'en', onSelectTarget = null }) {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        data-no-swipe
         className="relative w-full h-[520px] sm:h-[620px] rounded-3xl overflow-hidden bg-abyss border border-line/90 shadow-2xl cursor-grab active:cursor-grabbing select-none"
       >
         {/* Layer 1: Real Camera Feed Video Backdrop */}
@@ -1345,7 +1241,7 @@ function ARStarMap({ lang = 'en', onSelectTarget = null }) {
                       : cameraStatus === 'unsupported'
                         ? t.cameraUnsupportedDesc
                         : cameraStatus === 'error'
-                          ? (cameraError && cameraError !== 'error' ? `${t.cameraErrorDesc} (${cameraError})` : t.cameraErrorDesc)
+                          ? t.cameraErrorDesc
                           : t.cameraPromptDesc}
                 </p>
               </div>
@@ -1393,7 +1289,6 @@ function ARStarMap({ lang = 'en', onSelectTarget = null }) {
                 onClick={() => {
                   if (isCameraActive) {
                     stopCamera();
-                    setCameraStatus('idle');
                   } else {
                     startCamera(cameraFacing);
                   }

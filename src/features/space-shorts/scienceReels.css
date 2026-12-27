@@ -1,4 +1,4 @@
-.reel {
+.reel {scroll-margin-top:88px;
   display:grid; grid-template-columns:minmax(0, 1.19fr) minmax(0, 1fr); align-items:stretch;
   overflow:hidden; border-radius:26px; border:1px solid #bacfff40; background:radial-gradient(ellipse at 90% 0%,#26306077,transparent 60%),#080f23ed;
   color:#f3f6ff; box-shadow:0 20px 60px #03051536; margin:16px 0 22px;
@@ -19,10 +19,11 @@
 .reel-info p {color:#c5cee1; line-height:1.7; font-size:clamp(13px,1.08vw,16px); text-wrap:pretty;}
 .reel-info a {display:inline-flex; align-items:center; gap:7px; color:#a2c2ee; margin-top:13px; font-size:12px;}
 .reel-info a:hover {text-decoration:underline}
-.reel-controls {display:flex; gap:10px; margin:24px 0;}
+.reel-controls {display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin:24px 0;}
 .reel-controls button {min-height:44px; min-width:44px; border-radius:50px; border:1px solid #d3e2ff38; background:#fff1; gap:10px;}
+.reel-controls button[aria-pressed=true] {background:#a7eaff;color:#061422;}
 .reel-controls button:hover {background:#fff2}
-.reel-controls button:only-child,.reel-controls button:nth-child(2) {background:#daedff; font-size:14px; font-weight:630; color:#091833; padding:8px 22px;}
+.reel-controls button.reel-toggle {background:#daedff; font-size:14px; font-weight:630; color:#091833; padding:8px 22px;}
 .reel-list {display:grid; grid-template-columns:repeat(6,1fr); gap:7px; width:100%;}
 .reel-list button {position:relative; aspect-ratio:1; overflow:hidden; border-radius:10px; border:1px solid #fff2;}
 .reel-list img {width:100%; height:100%; object-fit:cover;}
@@ -35,7 +36,9 @@
   .reel-info {padding:18px 16px 20px;}
   .reel-info h2 {margin:12px 0 6px; font-size:26px;}
   .reel-info a {margin-top:7px;}
-  .reel-controls {margin:14px 0 17px;}
+  .reel-controls {margin:14px 0 17px; gap:6px; width:100%;}
+  .reel-controls button.reel-toggle {padding:8px 12px;}
+  .reel-controls .cv-speed {margin-left:auto;}
   .reel-play {width:62px;height:62px;}
   .reel-list small {font-size:9px;}
 }
