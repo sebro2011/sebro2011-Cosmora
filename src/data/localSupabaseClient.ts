@@ -9,6 +9,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const LOCAL_AUTH_STORAGE_KEY = 'nova-auth';
+/** The device identity's user id. Never an email account, never a password. */
+export const DEVICE_USER_ID = 'device-local-user';
+/** Marks that this browser chose device mode, so the UI can say so honestly. */
+export const LOCAL_DEVICE_MODE_KEY = 'nova-device-mode';
+/** Rows written before the device identity existed used this owner id. */
+export const LEGACY_DEVICE_OWNER = 'local-workspace-user';
 export const LOCAL_ACCOUNTS_KEY = 'nova-local-accounts';
 export const LOCAL_DB_PREFIX = 'nova-local-db:';
 export const LOCAL_STORAGE_PREFIX = 'nova-local-storage:';
@@ -17,7 +23,9 @@ type Row = Record<string, unknown>;
 
 interface LocalAccount {
   id: string;
-  email: string;
+  /** null for the device identity, which has no email and no password. */
+  email: string | null;
+  /** Empty for the device identity: there is no password to verify. */
   passwordHash: string;
   createdAt: string;
   userMetadata: Record<string, unknown>;
@@ -31,8 +39,8 @@ interface LocalSession {
   token_type: 'bearer';
   user: {
     id: string;
-    email: string;
-    email_confirmed_at: string;
+    email: string | null;
+    email_confirmed_at: string | null;
     app_metadata: Record<string, unknown>;
     user_metadata: Record<string, unknown>;
     aud: string;
@@ -81,8 +89,82 @@ function makeId(): string {
   return `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** Deterministic non-cryptographic local password digest (local-only, never sent over network). */
-function hashPassword(password: string): string {
+/**
+ * Local account passwords — salted PBKDF2-SHA256 via WebCrypto.
+ *
+ * What this replaced: a *salted-less* 64-bit FNV digest written as
+ * `lhash_<hex>` to `localStorage`. Two equal passwords hashed identically, the
+ * whole space was small enough to tabulate, and a rainbow table recovered any
+ * password that appeared in one. It was also pointless, because the default
+ * account's password was the literal string `local-workspace`.
+ *
+ * Rules now:
+ *  - a fresh 16-byte random salt per account, 120 000 iterations, SHA-256;
+ *  - the encoded digest records its algorithm so a future change can upgrade
+ *    entries instead of locking people out;
+ *  - `verifyPassword` still understands the legacy `lhash_` format exactly once,
+ *    and the caller rewrites it (see `signInWithPassword`), so an old device
+ *    keeps working without keeping the weak format;
+ *  - when WebCrypto is unavailable, local accounts are refused with a clear
+ *    error rather than silently downgraded to a weak digest.
+ */
+const PBKDF2_ITERATIONS = 120_000;
+const PASSWORD_HASH_PREFIX = 'pbkdf2-sha256';
+const LEGACY_HASH_PREFIX = 'lhash_';
+
+export type LocalPasswordCheck = 'match' | 'mismatch' | 'legacy-match' | 'unavailable';
+
+function subtleCrypto(): SubtleCrypto | null {
+  const candidate = (globalThis as { crypto?: Crypto }).crypto;
+  return candidate && candidate.subtle ? candidate.subtle : null;
+}
+
+function randomSalt(): Uint8Array {
+  const bytes = new Uint8Array(16);
+  const cryptoApi = (globalThis as { crypto?: Crypto }).crypto;
+  if (cryptoApi?.getRandomValues) cryptoApi.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return bytes;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  if (typeof btoa === 'function') return btoa(binary);
+  return Buffer.from(bytes).toString('base64');
+}
+
+function fromBase64(value: string): Uint8Array {
+  if (typeof atob === 'function') {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+  return new Uint8Array(Buffer.from(value, 'base64'));
+}
+
+async function derive(password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
+  const subtle = subtleCrypto();
+  if (!subtle) throw new Error('local-auth-unavailable');
+  const key = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await subtle.deriveBits(
+    { name: 'PBKDF2', salt: salt as unknown as BufferSource, iterations, hash: 'SHA-256' },
+    key,
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+/** Salted PBKDF2 digest, e.g. `pbkdf2-sha256$120000$<salt>$<hash>`. */
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomSalt();
+  const derived = await derive(password, salt, PBKDF2_ITERATIONS);
+  return `${PASSWORD_HASH_PREFIX}$${PBKDF2_ITERATIONS}$${toBase64(salt)}$${toBase64(derived)}`;
+}
+
+/** The old unsaturated digest, kept only to upgrade existing devices. */
+function legacyDigest(password: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < password.length; i++) {
@@ -92,7 +174,30 @@ function hashPassword(password: string): string {
     h2 ^= c + i;
     h2 = Math.imul(h2, 0x85ebca6b);
   }
-  return `lhash_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+  return `${LEGACY_HASH_PREFIX}${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function timingSafeStringEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<LocalPasswordCheck> {
+  if (!stored) return 'mismatch';
+  if (stored.startsWith(LEGACY_HASH_PREFIX)) {
+    return timingSafeStringEquals(legacyDigest(password), stored) ? 'legacy-match' : 'mismatch';
+  }
+  const [algorithm, iterationsRaw, saltRaw, digestRaw] = stored.split('$');
+  if (algorithm !== PASSWORD_HASH_PREFIX || !iterationsRaw || !saltRaw || !digestRaw) return 'mismatch';
+  if (!subtleCrypto()) return 'unavailable';
+  try {
+    const derived = await derive(password, fromBase64(saltRaw), Number(iterationsRaw));
+    return timingSafeStringEquals(toBase64(derived), digestRaw) ? 'match' : 'mismatch';
+  } catch {
+    return 'unavailable';
+  }
 }
 
 function nowIso(): string {
@@ -165,7 +270,11 @@ class LocalQueryBuilder {
   private wantMaybeSingle = false;
   private wantCount = false;
 
-  constructor(storage: StorageBackend, table: string, private readonly communityUser?: string) {
+  /**
+   * `undefined` → not a community table; a string → that owner; `null` → signed
+   * out of a community table, which must behave like RLS: no rows, no writes.
+   */
+  constructor(storage: StorageBackend, table: string, private readonly communityUser?: string | null) {
     this.storage = storage;
     this.table = table;
   }
@@ -304,6 +413,14 @@ class LocalQueryBuilder {
   }
 
   private execute(): { data: unknown; error: { message: string; code?: string } | null; count: number | null } {
+    if (this.communityUser === null) {
+      // Signed out: a database with RLS would return an empty set, not everyone's
+      // rows. Writing is denied in the same way.
+      if (this.wantSingle) {
+        return { data: null, error: { message: 'Row not found', code: 'PGRST116' }, count: 0 };
+      }
+      return { data: [], error: null, count: this.wantCount ? 0 : null };
+    }
     let rows = readTable(this.storage, this.table);
     // The device adapter has no database defaults or RLS. Keep each local
     // account's observations separate and recover the original unowned rows
@@ -312,7 +429,13 @@ class LocalQueryBuilder {
     const ownerKey = this.table === 'community_groups' ? 'owner_id'
       : ['community_posts', 'community_comments'].includes(this.table) ? 'author_id' : 'user_id';
     if (user) {
-      rows = rows.map(row => ({ ...row, [ownerKey]: row[ownerKey] ?? 'local-workspace-user', status: row.status ?? 'local' }));
+      rows = rows.map((row) => {
+        const owner = row[ownerKey];
+        // Rows written by the old implicit workspace account are adopted by the
+        // current identity instead of disappearing from the feed.
+        const assigned = owner == null || owner === LEGACY_DEVICE_OWNER ? user : owner;
+        return { ...row, [ownerKey]: assigned, status: row.status ?? 'local' };
+      });
       this.filters.push(row => row[ownerKey] === user);
     }
     const ts = nowIso();
@@ -419,7 +542,19 @@ class LocalQueryBuilder {
   }
 }
 
-export function createLocalSupabaseClient(storage: StorageBackend = defaultBackend): SupabaseClient {
+export interface LocalClientOptions {
+  /**
+   * Start in device mode: a credential-less identity bound to this browser.
+   * The provider only passes this after the deployment reported no cloud
+   * configuration, or after the person explicitly chose "use this device".
+   */
+  deviceMode?: boolean;
+}
+
+export function createLocalSupabaseClient(
+  storage: StorageBackend = defaultBackend,
+  options: LocalClientOptions = {},
+): SupabaseClient {
   const listeners = new Set<(event: string, session: LocalSession | null) => void>();
 
   const readAccounts = (): LocalAccount[] => readJson<LocalAccount[]>(storage, LOCAL_ACCOUNTS_KEY, []);
@@ -449,7 +584,7 @@ export function createLocalSupabaseClient(storage: StorageBackend = defaultBacke
         id: account.id,
         email: account.email,
         email_confirmed_at: account.createdAt,
-        app_metadata: { provider: 'local' },
+        app_metadata: { provider: account.passwordHash ? 'local' : 'device' },
         user_metadata: account.userMetadata,
         aud: 'authenticated',
         created_at: account.createdAt,
@@ -463,7 +598,7 @@ export function createLocalSupabaseClient(storage: StorageBackend = defaultBacke
     const ts = nowIso();
     profiles.push({
       id: account.id,
-      display_name: account.email.split('@')[0],
+      display_name: account.email ? account.email.split('@')[0] : 'Nova Explorer',
       avatar_url: null,
       bio: null,
       locale: (account.userMetadata.locale as string) || 'en',
@@ -478,19 +613,29 @@ export function createLocalSupabaseClient(storage: StorageBackend = defaultBacke
     writeTable(storage, 'profiles', profiles);
   };
 
-  const ensureDefaultSession = (): LocalSession => {
-    const existing = readSession();
-    if (existing) return existing;
+  /**
+   * The device identity: the owner of every row this browser creates while the
+   * deployment has no cloud account.
+   *
+   * It is deliberately *not* an account: no email, no password hash, no way to
+   * sign in from anywhere else. It exists so rows have an owner and so the
+   * workspace can work offline. Device mode is entered explicitly — by the
+   * provider when the deployment reports no cloud configuration, or by the user
+   * pressing "use this device" — and `signOut()` leaves it, for real.
+   */
+  const deviceAccount = (): LocalAccount => ({
+    id: DEVICE_USER_ID,
+    email: null,
+    passwordHash: '',
+    createdAt: nowIso(),
+    userMetadata: { locale: 'en', display_name: 'Nova Explorer', mode: 'device' },
+  });
+
+  const startDeviceSession = (): LocalSession => {
     const accounts = readAccounts();
-    let account = accounts.find((a) => a.id === 'local-workspace-user');
+    let account = accounts.find((candidate) => candidate.id === DEVICE_USER_ID);
     if (!account) {
-      account = {
-        id: 'local-workspace-user',
-        email: 'local@nova.workspace',
-        passwordHash: hashPassword('local-workspace'),
-        createdAt: nowIso(),
-        userMetadata: { locale: 'en', display_name: 'Nova Explorer' },
-      };
+      account = deviceAccount();
       accounts.push(account);
       writeAccounts(accounts);
     }
@@ -501,19 +646,71 @@ export function createLocalSupabaseClient(storage: StorageBackend = defaultBacke
   };
 
   const auth = {
+    /**
+     * The stored session, or null.
+     *
+     * This used to *create* a workspace account on first read, so `signOut()`
+     * was undone by the next `getSession()` and the workspace could never be
+     * signed out. Reading state must not write state.
+     */
     async getSession() {
-      return { data: { session: ensureDefaultSession() }, error: null };
+      return { data: { session: readSession() }, error: null };
     },
     async getUser() {
-      const session = ensureDefaultSession();
+      const session = readSession();
+      if (!session) return { data: { user: null }, error: { message: 'Auth session missing', code: 'local_session_missing' } };
       return { data: { user: session.user }, error: null };
+    },
+    /**
+     * Explicit device mode. Idempotent, and the only way a device session is
+     * created — never as a side effect of reading auth state.
+     */
+    async enterDeviceMode() {
+      const session = readSession() ?? startDeviceSession();
+      storage.setItem(LOCAL_DEVICE_MODE_KEY, '1');
+      emit('SIGNED_IN', session);
+      return { data: { user: session.user, session }, error: null };
+    },
+    /** True while a device (not account) session is active. */
+    isDeviceMode() {
+      const session = readSession();
+      return Boolean(session && session.user.app_metadata?.provider === 'device');
+    },
+    /**
+     * Whether device mode has ever been used here: `unset` (first visit — the
+     * provider may enter it), `active` (a device session exists) or
+     * `signed-out` (someone signed out on purpose — do not re-enter silently).
+     */
+    deviceModeState(): 'active' | 'signed-out' | 'unset' {
+      if (readSession()) return 'active';
+      const marker = storage.getItem(LOCAL_DEVICE_MODE_KEY);
+      if (marker === '0' || marker === '1') return 'signed-out';
+      return 'unset';
     },
     async signInWithPassword({ email, password }: { email: string; password: string }) {
       const norm = email.trim().toLowerCase();
       const accounts = readAccounts();
-      const account = accounts.find((a) => a.email === norm);
-      if (!account || account.passwordHash !== hashPassword(password)) {
+      const account = accounts.find((a) => a.email === norm && a.passwordHash);
+      if (!account) {
         return { data: { user: null, session: null }, error: { message: 'Invalid login credentials' } };
+      }
+      const check = await verifyPassword(password, account.passwordHash);
+      if (check === 'unavailable') {
+        return {
+          data: { user: null, session: null },
+          error: { message: 'This browser cannot hash passwords (WebCrypto unavailable), so local sign-in is disabled.' },
+        };
+      }
+      if (check === 'mismatch') {
+        return { data: { user: null, session: null }, error: { message: 'Invalid login credentials' } };
+      }
+      if (check === 'legacy-match') {
+        // One successful legacy sign-in upgrades the stored digest; the weak
+        // 64-bit format never survives a login.
+        try {
+          account.passwordHash = await hashPassword(password);
+          writeAccounts(accounts);
+        } catch { /* keep the legacy digest rather than lock the account out */ }
       }
       ensureProfile(account);
       const session = buildSession(account);
@@ -535,10 +732,19 @@ export function createLocalSupabaseClient(storage: StorageBackend = defaultBacke
       if (accounts.some((a) => a.email === norm)) {
         return { data: { user: null, session: null }, error: { message: 'User already registered' } };
       }
+      let passwordHash: string;
+      try {
+        passwordHash = await hashPassword(password);
+      } catch {
+        return {
+          data: { user: null, session: null },
+          error: { message: 'This browser cannot hash passwords (WebCrypto unavailable), so local accounts cannot be created.' },
+        };
+      }
       const account: LocalAccount = {
         id: makeId(),
         email: norm,
-        passwordHash: hashPassword(password),
+        passwordHash,
         createdAt: nowIso(),
         userMetadata: options?.data ?? {},
       };
@@ -550,13 +756,32 @@ export function createLocalSupabaseClient(storage: StorageBackend = defaultBacke
       emit('SIGNED_IN', session);
       return { data: { user: session.user, session }, error: null };
     },
+    /**
+     * Ends the session. Nothing re-creates it: `getSession()` returns null until
+     * the person signs in again or explicitly re-enters device mode.
+     */
     async signOut() {
+      const previous = readSession();
+      const wasDevice = previous?.user.app_metadata?.provider === 'device';
       writeSession(null);
+      // Remember the decision: a reload must not silently sign the device back in.
+      if (wasDevice) storage.setItem(LOCAL_DEVICE_MODE_KEY, '0');
+      else storage.removeItem(LOCAL_DEVICE_MODE_KEY);
       emit('SIGNED_OUT', null);
-      return { error: null };
+      return { error: null, data: { mode: wasDevice ? 'device' : 'account' } };
     },
+    /**
+     * There is no mail server behind this client. Saying "sent" would be a lie,
+     * so this reports the limitation as an error the panel can translate.
+     */
     async resetPasswordForEmail(_email: string) {
-      return { data: {}, error: null };
+      return {
+        data: null,
+        error: {
+          message: 'email delivery is not available: this deployment stores accounts on this device only',
+          code: 'local_no_email_delivery',
+        },
+      };
     },
     async updateUser({ password }: { password?: string }) {
       const session = readSession();
@@ -564,15 +789,23 @@ export function createLocalSupabaseClient(storage: StorageBackend = defaultBacke
       if (password) {
         const accounts = readAccounts();
         const account = accounts.find((a) => a.id === session.user.id);
-        if (account) {
-          account.passwordHash = hashPassword(password);
-          writeAccounts(accounts);
+        if (!account || !account.passwordHash) {
+          return {
+            data: { user: null },
+            error: { message: 'This device identity has no password. Connect a cloud account to use a password.' },
+          };
         }
+        try {
+          account.passwordHash = await hashPassword(password);
+        } catch {
+          return { data: { user: null }, error: { message: 'This browser cannot hash passwords (WebCrypto unavailable).' } };
+        }
+        writeAccounts(accounts);
       }
       return { data: { user: session.user }, error: null };
     },
     async resend() {
-      return { data: {}, error: null };
+      return { data: null, error: { message: 'email delivery is not available on this device' } };
     },
     onAuthStateChange(callback: (event: string, session: LocalSession | null) => void) {
       listeners.add(callback);
@@ -748,11 +981,20 @@ export function createLocalSupabaseClient(storage: StorageBackend = defaultBacke
     },
   };
 
+  // Device mode starts a session on first use, but never over an explicit
+  // sign-out (marker '0'), so a reload cannot undo the decision.
+  if (options.deviceMode && !readSession() && storage.getItem(LOCAL_DEVICE_MODE_KEY) !== '0') {
+    startDeviceSession();
+  }
+
   const client = {
     localOnly: true,
     auth,
     from(table: string) {
-      const user = table.startsWith('community_') ? ensureDefaultSession().user.id : undefined;
+      // Ownership follows the *stored* session. Signed out means no owner, so a
+      // query returns nothing — the same answer a database with RLS gives.
+      const communityTable = table.startsWith('community_');
+      const user = communityTable ? readSession()?.user.id ?? null : undefined;
       return new LocalQueryBuilder(storage, table, user);
     },
     rpc,

@@ -28,7 +28,7 @@ import {
   type CloudConfig,
   type CloudConfigReason,
 } from '../data/config';
-import { getCloudClient } from '../data/supabaseClient';
+import { getCloudClient, getDeviceClient, isDeviceClient } from '../data/supabaseClient';
 import { OUTBOX_CHANGED_EVENT, OUTBOX_KEY, Outbox, defaultStorage, type StorageLike } from '../data/outbox';
 import { SyncEngine } from '../data/sync';
 import {
@@ -65,6 +65,13 @@ import { idleWindow } from '../lib/idleWindow';
 
 export type AuthStatus = 'loading' | 'unconfigured' | 'signed-out' | 'signed-in';
 
+/**
+ * Which data plane this page is using. `cloud` means Supabase Auth + PostgREST;
+ * `device` means this browser only, with a credential-less device identity.
+ * It is a state, not a prop, because the deployment decides it at runtime.
+ */
+export type AuthMode = 'cloud' | 'device';
+
 export interface AuthUser {
   id: string;
   email: string | null;
@@ -81,7 +88,9 @@ export interface SyncState {
 export type ActionResult<T = undefined> = { ok: true; value?: T } | { ok: false; code: AuthErrorCode };
 
 export interface AuthContextValue {
+  /** True in device mode (`mode === 'device'`). Kept for existing call sites. */
   deviceOnly?: boolean;
+  mode: AuthMode;
   status: AuthStatus;
   /** The live client, or null when the cloud is unconfigured/signed out. */
   client: SupabaseClient | null;
@@ -94,6 +103,11 @@ export interface AuthContextValue {
   sync: SyncState;
   localThreadMessages: number;
   migration: MigrationMarker | null;
+  /**
+   * Enter device mode on purpose (first visit with no cloud, or after signing
+   * out of device mode). Never happens implicitly from reading auth state.
+   */
+  enterDeviceMode(): Promise<ActionResult>;
   signIn(email: string, password: string): Promise<ActionResult>;
   signUp(email: string, password: string): Promise<ActionResult<{ needsConfirmation: boolean }>>;
   signOut(): Promise<ActionResult>;
@@ -114,7 +128,10 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export interface AuthProviderProps {
-  /** Use the browser workspace without probing or waiting on a cloud endpoint. */
+  /**
+   * Force device mode without probing the cloud endpoint. Used by previews and
+   * tests; the app itself lets the deployment decide.
+   */
   deviceOnly?: boolean;
   children: ReactNode;
   /** Test seam: replace the real client factory. */
@@ -134,6 +151,7 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
   const outbox = useMemo(() => new Outbox(store), [store]);
 
   const [status, setStatus] = useState<AuthStatus>('loading');
+  const [mode, setMode] = useState<AuthMode>(deviceOnly ? 'device' : 'cloud');
   const [config, setConfig] = useState<CloudConfig | null>(null);
   const [client, setClient] = useState<SupabaseClient | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -218,12 +236,55 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
     mountedRef.current = true;
     const factory = createClient ?? getCloudClient;
 
+    /**
+     * Chooses the data plane once per mount.
+     *
+     *  - the `deviceOnly` prop, or a deployment whose `/api/workspace/config`
+     *    reports nothing usable, means device mode;
+     *  - an injected client (tests) or a configured deployment means cloud mode;
+     *  - a probe failure is *not* device mode: it is a retryable cloud outage,
+     *    so it keeps the sign-in panel with an explicit reason (see config.ts).
+     */
     const bootstrap = async () => {
-      const cloudConfig = deviceOnly ? null : await loadCloudConfig();
+      const forcedDevice = Boolean(deviceOnly);
+      // The probe always runs (unless device mode is forced) so an unreachable
+      // or misconfigured endpoint keeps its own reason instead of being reported
+      // as "not configured".
+      const cloudConfig = forcedDevice ? null : await loadCloudConfig();
       if (!mountedRef.current) return;
       setConfig(cloudConfig);
 
-      const activeClient = deviceOnly || createClient || cloudConfig?.enabled ? await factory() : null;
+      // An injected client (tests) means "this deployment is configured".
+      const useDevice = forcedDevice || (!createClient && !cloudConfig?.enabled);
+
+      if (useDevice) {
+        setMode('device');
+        const deviceClient = await getDeviceClient();
+        if (!mountedRef.current) return;
+        setClient(deviceClient);
+
+        const authAdapter = deviceClient.auth as typeof deviceClient.auth & {
+          deviceModeState?: () => 'active' | 'signed-out' | 'unset';
+          enterDeviceMode?: () => Promise<unknown>;
+        };
+        const state = authAdapter.deviceModeState?.() ?? 'unset';
+        if (state === 'signed-out') {
+          // A previous session signed out on purpose. Do not re-enter silently.
+          await applySession(deviceClient, null);
+          return;
+        }
+        if (state === 'unset' && authAdapter.enterDeviceMode) await authAdapter.enterDeviceMode();
+        try {
+          const { data } = await deviceClient.auth.getSession();
+          await applySession(deviceClient, (data.session as Session | null) ?? null);
+        } catch {
+          await applySession(deviceClient, null);
+        }
+        return;
+      }
+
+      setMode('cloud');
+      const activeClient = await factory();
       if (!mountedRef.current) return;
       setClient(activeClient);
 
@@ -386,6 +447,25 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
   /* ------------------------------------------------------------- actions */
 
   const requireClient = useCallback((): SupabaseClient | null => client, [client]);
+
+  const enterDeviceMode = useCallback(async (): Promise<ActionResult> => {
+    try {
+      const activeClient = client ?? (await getDeviceClient());
+      const authAdapter = activeClient.auth as typeof activeClient.auth & {
+        enterDeviceMode?: () => Promise<{ data?: { session?: Session | null }; error?: unknown }>;
+      };
+      if (!authAdapter.enterDeviceMode) return { ok: false, code: 'unknown' };
+      const result = await authAdapter.enterDeviceMode();
+      if (result?.error) return { ok: false, code: 'unknown' };
+      setClient(activeClient);
+      setMode('device');
+      setStatus('loading');
+      await applySession(activeClient, (result?.data?.session as Session | null) ?? null);
+      return { ok: true };
+    } catch {
+      return { ok: false, code: 'unknown' };
+    }
+  }, [applySession, client]);
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<ActionResult> => {
@@ -582,7 +662,8 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      deviceOnly,
+      deviceOnly: deviceOnly || mode === 'device',
+      mode,
       status,
       client,
       outbox,
@@ -593,6 +674,7 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
       sync,
       localThreadMessages,
       migration,
+      enterDeviceMode,
       signIn,
       signUp,
       signOut,
@@ -610,6 +692,7 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
     }),
     [
       deviceOnly,
+      mode,
       status,
       client,
       outbox,
@@ -619,6 +702,7 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
       sync,
       localThreadMessages,
       migration,
+      enterDeviceMode,
       signIn,
       signUp,
       signOut,

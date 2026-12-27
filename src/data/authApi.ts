@@ -16,6 +16,7 @@ export type AuthErrorCode =
   | 'invalid-email'
   | 'same-password'
   | 'session-missing'
+  | 'no-email-delivery'
   | 'network'
   | 'unknown';
 
@@ -24,6 +25,9 @@ export type AuthSuccess<T = undefined> = T extends undefined ? { ok: true } : { 
 export type AuthResult<T = undefined> = AuthSuccess<T> | AuthFailure;
 
 const PATTERNS: Array<[RegExp, AuthErrorCode]> = [
+  // Device mode has no mail server; saying "sent" would be a lie, so the local
+  // adapter returns this and the panel explains it instead.
+  [/email delivery is not available|no email delivery/i, 'no-email-delivery'],
   [/invalid login credentials/i, 'invalid-credentials'],
   [/email not confirmed/i, 'email-not-confirmed'],
   [/user already registered|already registered|user already exists/i, 'email-taken'],

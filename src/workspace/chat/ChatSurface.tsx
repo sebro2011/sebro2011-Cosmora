@@ -74,6 +74,7 @@ import {
 import { useConversations, useThread } from './useChatData';
 import { citedSources, withCitationReferences, withUncitedNasaResults } from './citations';
 import { isChatLocalOnly } from './chatStorage';
+import { isDeviceClient } from '../../data/supabaseClient';
 import { readRecords } from '../modules/records';
 import { cloudChunksToEvidence, mergeEvidence, retrieveDeviceLibrary } from './retrieval';
 import { takePrompt, takeSavedSources, takeThinking } from './pendingPrompt';
@@ -409,7 +410,11 @@ export default function ChatSurface() {
         } catch {
           // The API rejects a missing session; never substitute a client-supplied user id.
         }
-        const onDevice = deviceOnly || accessToken?.startsWith('local-access-');
+        // Device mode (and any local-shim token) answers from the on-device
+        // engine. In cloud mode the access token is a Supabase JWT, and the
+        // server verifies it — which is the only way the provider path runs.
+        const onDevice =
+          deviceOnly || !client || isDeviceClient(client) || accessToken?.startsWith('local-access-');
         if (onDevice) await ensureLocale(guideLanguage(query, locale));
         const result = onDevice
           ? deviceScienceReply(history, locale, (key, lng) => i18n.t(key, { lng }), savedEvidence)

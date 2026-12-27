@@ -27,7 +27,7 @@ import { CommunityProfile, CommunityReports } from './CommunitySafety';
 import ScienceGroups from './ScienceGroups';
 import CommunityNotifications from './CommunityNotifications';
 import AuthPanel from '../auth/AuthPanel';
-import { getCloudClient } from '../data/supabaseClient';
+import { getWorkspaceClient } from '../data/supabaseClient';
 import type { SupportedLanguage } from '../i18n/translations';
 
 const copy = {
@@ -129,7 +129,7 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
   }, [hasDraft]);
   const [showAuth, setShowAuth] = useState(false);
 
-  useEffect(() => { let alive = true; void getCloudClient().then(c => { if (alive) { setClient(c); if (!c) { setLoading(false); setUnavailable(true); } } }).catch(() => { if (alive) { setLoading(false); setUnavailable(true); } }); return () => { alive = false; }; }, []);
+  useEffect(() => { let alive = true; void getWorkspaceClient().then(c => { if (alive) setClient(c); }).catch(() => { if (alive) { setLoading(false); setUnavailable(true); } }); return () => { alive = false; }; }, []);
   const refresh = useCallback(async () => {
     if (!client) return;
     setLoading(true); setUnavailable(false);

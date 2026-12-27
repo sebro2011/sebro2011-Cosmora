@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createLocalSupabaseClient } from '../../data/localSupabaseClient';
+import { getDeviceClient, isDeviceClient } from '../../data/supabaseClient';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AlertCircle, CheckCircle2, Flag, Link2, ShieldCheck, Upload, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -46,8 +46,15 @@ export function useCommunity() {
   const [submissions, setSubmissions] = useState<OwnSubmission[]>([]);
   const client = useRef<SupabaseClient | null>(null);
   useEffect(() => {
-    client.current = createLocalSupabaseClient();
-    setConfiguration('enabled');
+    let alive = true;
+    void getDeviceClient().then((deviceClient) => {
+      if (!alive) return;
+      client.current = deviceClient;
+      setConfiguration(isDeviceClient(deviceClient) ? 'enabled' : 'disabled');
+    });
+    return () => {
+      alive = false;
+    };
   }, []);
   const clearSession = () => {
     setToken(''); setModerator(false); setSubmissions([]);
