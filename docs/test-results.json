@@ -1,0 +1,10 @@
+{
+  "generated": "2026-12-27",
+  "branch": "arena/16a8d00c-sebro2011-cosmora",
+  "suites": 151,
+  "tests": 1637,
+  "fail": 0,
+  "python_tests": 107,
+  "chain_sha256": "2b88ab721f94769df25e3e6c16c8b6ab1afd8540a13f7bfebd70fff4d8676482",
+  "source_sha256": "44aad3a3a8231fea8d80344d8b222ac5b1cbbfd5b236fe38fc11f5e73c2a5ec9"
+}

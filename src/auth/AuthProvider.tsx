@@ -23,6 +23,7 @@ import {
 } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import {
+  isUnconfiguredDeployment,
   loadCloudConfig,
   resetCloudConfigCache,
   type CloudConfig,
@@ -239,11 +240,13 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
     /**
      * Chooses the data plane once per mount.
      *
-     *  - the `deviceOnly` prop, or a deployment whose `/api/workspace/config`
-     *    reports nothing usable, means device mode;
+     *  - the `deviceOnly` prop, or a server that answered "no cloud here"
+     *    (`isUnconfiguredDeployment`), means device mode;
      *  - an injected client (tests) or a configured deployment means cloud mode;
-     *  - a probe failure is *not* device mode: it is a retryable cloud outage,
+     *  - a probe *failure* is not device mode: it is a retryable cloud outage,
      *    so it keeps the sign-in panel with an explicit reason (see config.ts).
+     *    Only an explicit answer from the server can move a reader's data onto
+     *    the device.
      */
     const bootstrap = async () => {
       const forcedDevice = Boolean(deviceOnly);
@@ -255,7 +258,7 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
       setConfig(cloudConfig);
 
       // An injected client (tests) means "this deployment is configured".
-      const useDevice = forcedDevice || (!createClient && !cloudConfig?.enabled);
+      const useDevice = forcedDevice || (!createClient && isUnconfiguredDeployment(cloudConfig));
 
       if (useDevice) {
         setMode('device');

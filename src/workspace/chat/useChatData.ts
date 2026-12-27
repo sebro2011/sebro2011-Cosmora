@@ -61,6 +61,12 @@ export function useConversations(
   client: SupabaseClient | null,
   userId: string | null,
   writeOptions: RepositoryWriteOptions = {},
+  /**
+   * Device mode (no cloud account by design). Its conversations live in the
+   * bounded device store, exactly like "keep chats on this device" — the device
+   * client exists for the workspace tables, not to move chat off the device.
+   */
+  deviceOnly = false,
 ) {
   const [items, setItems] = useState<ConversationRow[]>([]);
   const [state, setState] = useState<LoadState>('idle');
@@ -74,9 +80,10 @@ export function useConversations(
   /**
    * Device store when there is no cloud session (signed out, or no Supabase on
    * this deployment) — and when the reader has asked to keep chats on this
-   * device even while signed in.
+   * device even while signed in. Device mode is the same promise: there is no
+   * account, so the bounded local store is the only honest home for the thread.
    */
-  const local = !repo || !userId || localOnly;
+  const local = !repo || !userId || localOnly || deviceOnly;
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -196,6 +203,7 @@ export function useThread(
   userId: string | null,
   conversationId: string | null,
   writeOptions: RepositoryWriteOptions = {},
+  deviceOnly = false,
 ) {
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [state, setState] = useState<LoadState>('idle');
@@ -207,7 +215,7 @@ export function useThread(
     [client, writeOptions],
   );
   const localOnly = useLocalOnlyPreference();
-  const local = !repo || !userId || localOnly;
+  const local = !repo || !userId || localOnly || deviceOnly;
   const mounted = useRef(true);
 
   useEffect(() => {

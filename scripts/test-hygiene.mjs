@@ -124,6 +124,11 @@ test('the full test chain reaches every suite, directly or through another scrip
     'test:earth-smoke',
     'test:stats-calibration',
     'smoke:space-ui',
+    // Needs a Python 3.11 environment with COSMORA_AI_v3/requirements.txt.
+    // CI runs it as its own job (`.github/workflows/verify.yml`); the numbers it
+    // produces are quoted in docs/TEST_RESULTS.md and checked by
+    // scripts/test-test-results.mjs.
+    'test:python',
   ]);
   const reached = new Set();
   const visit = (name) => {

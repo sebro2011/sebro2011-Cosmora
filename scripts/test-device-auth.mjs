@@ -34,7 +34,7 @@ import {
 } from '../src/data/localSupabaseClient.ts';
 import { mapAuthError } from '../src/data/authApi.ts';
 import { getCloudClient, getDeviceClient, isDeviceClient, resetCloudClient } from '../src/data/supabaseClient.ts';
-import { resetCloudConfigCache } from '../src/data/config.ts';
+import { isUnconfiguredDeployment, resetCloudConfigCache } from '../src/data/config.ts';
 
 function memoryStorage() {
   const data = new Map();
@@ -258,6 +258,29 @@ test('an unconfigured deployment resolves to device, a configured one to Supabas
     resetCloudClient();
     resetCloudConfigCache();
   }
+});
+
+test('only an explicit "no cloud here" answer may move a reader onto the device', async () => {
+  // A 200 with no url/key is a *decision*: this deployment has no cloud.
+  assert.equal(isUnconfiguredDeployment({ enabled: false, reason: 'not-configured' }), true);
+  assert.equal(isUnconfiguredDeployment({ enabled: false, reason: 'invalid-key' }), true);
+
+  // A probe that failed is an outage, not a decision: retrying may find a
+  // perfectly configured deployment, and switching to device mode would hide
+  // that and start writing device data behind the operator's back.
+  for (const reason of ['unreachable', 'timeout', 'server-error', 'invalid-response', 'route-missing']) {
+    assert.equal(
+      isUnconfiguredDeployment({ enabled: false, reason }),
+      false,
+      `${reason} must not be treated as "device mode"`,
+    );
+  }
+  assert.equal(isUnconfiguredDeployment(null), false, 'no answer yet is not an answer');
+  assert.equal(
+    isUnconfiguredDeployment({ enabled: true, url: 'https://x.supabase.co', publishableKey: 'k' }),
+    false,
+    'a configured deployment never resolves to device mode',
+  );
 });
 
 /* ------------------------------------------------------------ wiring assertions */

@@ -1,6 +1,41 @@
 # Test results
 
-## Latest full run: 2026-11-18 (audit pass), branch `arena/9805b9df-asa-asan`
+## Latest full run: 2026-12-27 (audit remediation pass), branch `arena/16a8d00c-sebro2011-cosmora`
+
+Every row below was executed on this branch; nothing is carried over from an
+earlier run. `docs/test-results.json` holds the same numbers in machine-readable
+form, and `npm run test:test-results` fails when the two disagree with each
+other **or** with the tree (it hashes `scripts/`, `src/`, `server/` and the CI
+workflow, so a green table cannot outlive the code it describes).
+
+| Command | Result |
+| --- | --- |
+| `npm run lint` | **clean** — `tsc --noEmit` *and* ESLint (`eslint 'src/**/*.{ts,tsx}'`): 0 errors, 0 warnings |
+| `npm test` (full chain) | **1637 pass / 0 fail / 0 skipped** across **151** test files |
+| `npm run build` | exit 0 · 153 precached PWA entries · `check:pwa` ok · `check:bundle-size` ok (entry 103.3 kB gzip, largest chunk 176.5 kB, all JS 2137.3 kB, CSS 99.5 kB) |
+| `npm run build:api` + `npm run check:bundle` | `api/index.js` regenerated from `server/` and committed |
+| `npm run audit:env` | 53 variables · 0 undocumented · no secret reachable from browser code |
+| `python -m unittest discover -s tests` (`COSMORA_AI_v3`, pinned requirements, Python 3.11) | **107 tests / 0 failures** in 2.2 s |
+| `cd COSMORA_AI_v3 && python scripts/run_experiments.py --synthetic --quick --locations colombo` | exit 0 · 44 s · run artefacts written under `results/` |
+
+What changed in this pass, and what proves it:
+
+| Change | Evidence |
+| --- | --- |
+| Lint is a real gate | ESLint 9 + typescript-eslint + react-hooks (incl. `exhaustive-deps` as an error) + jsx-a11y; 18 genuine hook-dependency fixes, 12 documented suppressions, 0 warnings |
+| Dead mock Supabase modules removed | `scripts/test-local-postgrest.mjs` — 9 tests pinning the PostgREST subset that the device client actually implements (casts, `IS NULL`, NULLS ordering, `count`/`head`) |
+| Device mode is explicit and consistent | `scripts/test-device-auth.mjs` (12) — mode resolution, durable sign-out, PBKDF2, row adoption; `scripts/test-phase7-1-remediation.mjs` (12) — historical threads still render and are not announced |
+| The paid diagnostics probe is locked down | `scripts/api-routes.mjs` now expects 401/403 for `?probe=1`, with the authorised path covered by `scripts/test-nova-diagnostics.mjs` |
+| Docs are checkable | `docs/archive/` holds the superseded phase reports; the drift check above ties this document to `docs/test-results.json` |
+| Python is checked by CI, not just quoted | new `python · COSMORA_AI_v3` job in `.github/workflows/verify.yml`: pinned install, unit tests, synthetic smoke run |
+
+CI was not triggered from this sandbox (nothing was pushed); the local
+equivalents of every CI step were run. The dependency audit keeps its previous
+result: advisories remain in the build chain and were not blindly "fixed".
+
+---
+
+## Previous full run: 2026-11-18 (audit pass), branch `arena/9805b9df-asa-asan`
 
 Verified in this pass, on this branch, against `main` @ `7b792bc`. Everything below was
 executed; nothing is carried over from an earlier run. The count moved from 1082 to 1086

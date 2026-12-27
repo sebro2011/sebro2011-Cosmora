@@ -136,8 +136,17 @@ for (const file of clientFiles) {
       clientLeaks.add(`${relative(ROOT, file)} references ${name}`);
     }
   }
-  if (/import\.meta\.env\./.test(source)) {
-    clientLeaks.add(`${relative(ROOT, file)} reads import.meta.env (Vite inlines these)`);
+  /**
+   * Vite inlines `import.meta.env.*`, so a browser read is only a problem when
+   * the name could hold a secret. `DEV`/`PROD`/`MODE`/`BASE_URL` are Vite's own
+   * booleans and always safe; a `VITE_` name is public by definition but must
+   * still be one an operator can see, i.e. documented in `.env.example`.
+   */
+  const VITE_BUILTIN = new Set(['DEV', 'PROD', 'MODE', 'BASE_URL', 'SSR']);
+  for (const [, name] of source.matchAll(/import\.meta\.env\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    if (VITE_BUILTIN.has(name)) continue;
+    if (BROWSER_EXPOSED.test(name) && documented.has(name)) continue;
+    clientLeaks.add(`${relative(ROOT, file)} reads import.meta.env.${name} (Vite inlines these)`);
   }
   for (const match of source.matchAll(/process\.env\.([A-Z0-9_]+)/g)) {
     clientLeaks.add(`${relative(ROOT, file)} reads process.env.${match[1]} at runtime`);

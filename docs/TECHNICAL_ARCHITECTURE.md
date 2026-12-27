@@ -71,6 +71,47 @@ components/       four legacy root components, imported by path from src/explore
 - Research projects treat evidence as untrusted input: citations require a real
   identifier, and the assistant refuses citations that are not in the context.
 
+## Auth and data modes (cloud vs device)
+
+The workspace runs in exactly one of two modes, and the mode decides where data
+lives. It is never implied by the absence of data.
+
+| | `cloud` | `device` |
+| --- | --- | --- |
+| Identity | Supabase Auth user | credential-less device identity (`provider: 'device'`, no email) |
+| Storage | Supabase PostgREST, RLS-scoped | `localStorage` tables (`nova-local-db:*`) for the workspace, `nova_local_chat_v1` for chat |
+| Chat replies | server providers (`/api/nova/chat`, bearer token required) | on-device space-knowledge engine, labelled as such |
+| Entering it | the deployment answers `/api/workspace/config` with a url + publishable key | the deployment answers "no cloud", or the reader presses *Use this device* |
+
+How the mode is chosen (`src/auth/AuthProvider.tsx`, `src/data/config.ts`):
+
+1. An injected client (tests, previews) or a configured deployment → `cloud`.
+2. `enabled: false` with `not-configured | invalid-url | invalid-key | key-conflict`
+   → the server has *decided* there is no cloud, so the deployment resolves to
+   `device`. The workspace gate then offers *Use this device* — the device
+   session is still created by an explicit click, never as a side effect.
+3. A probe that **failed** (`unreachable`, `timeout`, `server-error`,
+   `invalid-response`, `route-missing`) is an outage, not a decision: the app
+   stays in `cloud` and shows the reason, because silently switching modes would
+   hide a misconfigured deployment and start writing device data behind the
+   operator's back.
+
+Consequences that are easy to get wrong, so they are tested:
+
+- reading auth state never writes it (`getSession()` has no side effects);
+- signing out of device mode is durable — the next bootstrap shows the gate
+  instead of re-creating the session (`LOCAL_DEVICE_MODE_KEY`);
+- signed out of device mode, community queries return nothing rather than every
+  row in `localStorage`;
+- "keep chats on this device" and device mode both route chat through the
+  bounded local store, so a device-mode reader never sees an empty rail where
+  their existing threads used to be.
+
+Tests: `scripts/test-device-auth.mjs` (mode resolution, sign-out durability,
+PBKDF2 passwords, row adoption), `scripts/test-workspace-chat.mjs` (device-only
+storage), `scripts/test-phase7-1-remediation.mjs` (live-region announcements on
+historical threads).
+
 ## Security model
 
 | Concern | Control |

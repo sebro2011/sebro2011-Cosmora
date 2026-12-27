@@ -211,8 +211,8 @@ export default function ChatSurface() {
     [outbox, syncNow, userId],
   );
 
-  const conversations = useConversations(client, userId, repositoryWrites);
-  const thread = useThread(client, userId, conversationId, repositoryWrites);
+  const conversations = useConversations(client, userId, repositoryWrites, deviceOnly);
+  const thread = useThread(client, userId, conversationId, repositoryWrites, deviceOnly);
 
   // Two modes share one NOVA assistant: the conversational astronomy chat and
   // the evidence-based investigation workspace. Neither replaces the other.

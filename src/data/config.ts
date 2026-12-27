@@ -110,6 +110,20 @@ export function resetCloudConfigCache(): void {
   cached = null;
 }
 
+/**
+ * True when the server answered, and its answer was a *decision*: this
+ * deployment has no cloud configured. That is the one case where falling back
+ * to device mode is honest.
+ *
+ * A probe that failed (unreachable, timeout, 5xx, HTML instead of JSON, 404) is
+ * a deployment that may well be configured but is not answering — silently
+ * switching it to device mode would hide an outage and start writing device
+ * data behind an operator's back.
+ */
+export function isUnconfiguredDeployment(config: CloudConfig | null): boolean {
+  return Boolean(config && !config.enabled && DISABLED_REASONS.includes(config.reason));
+}
+
 /** Human-readable explanation for the disabled state (English fallback). */
 export function cloudConfigReasonText(reason: CloudConfigReason): string {
   switch (reason) {

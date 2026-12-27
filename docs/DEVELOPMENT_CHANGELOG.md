@@ -3,6 +3,67 @@
 Newest first. Every entry states what changed, which files, and how it was verified.
 Nothing here is a plan; if it was not executed it is not listed.
 
+## 2026-12-27 — Lint is a gate, device mode is explicit, and the test record is checkable
+
+### What changed
+
+- **`npm run lint` was `tsc --noEmit` only.** Nine `eslint-disable-next-line
+  react-hooks/exhaustive-deps` comments sat in the tree that nothing enforced, and
+  jsx-a11y had never run at all. `lint` is now `lint:types && lint:eslint`, with
+  ESLint 9 (flat config), typescript-eslint, `eslint-plugin-react-hooks`
+  (`exhaustive-deps` as an error) and `eslint-plugin-jsx-a11y`. typescript-eslint
+  has no TypeScript 7 support yet, so the config loads the TypeScript 6 compiler
+  API through a `typescript-compat` alias and a module-cache shim; the shim is
+  commented where it lives and can go once upstream catches up.
+- **57 problems became 0** without switching rules off: 18 real hook-dependency
+  fixes (a stale `refreshPending`, a derived `userId`, refs for one-shot callbacks,
+  projection maths inside `useMemo`), and 12 suppressions that each carry a reason
+  — composite widgets that own their keyboard model, modal dialogs handling
+  Escape, `onLoad`/`onError` image fallbacks, and transcribed reference constants
+  (`logGamma` coefficients, the IAU parsec).
+- **Dead mock Supabase modules deleted.** `src/data/localSupabaseClient.ts` is the
+  only device-mode implementation; `scripts/test-local-postgrest.mjs` pins the
+  PostgREST subset it implements with 9 tests (cast comparison, `IS NULL`, NULLS
+  ordering, `count`/`head`, `upsert` on named columns).
+- **Device mode resolves only from an explicit answer.** An unconfigured
+  deployment (`not-configured`/`invalid-url`/`invalid-key`/`key-conflict`) resolves
+  to device; a *failed* probe (unreachable, timeout, 5xx, HTML, 404) does not,
+  because that is an outage and switching modes would hide it and start writing
+  device data. `isUnconfiguredDeployment` states the rule; `test-device-auth.mjs`
+  asserts both halves.
+- **Device-mode chat stays in the device store.** Device mode and "keep chats on
+  this device" now share one path (`useConversations`/`useThread` take
+  `deviceOnly`), so a reader who was on device data before still sees their
+  threads instead of an empty rail.
+- **The paid diagnostics probe is an operator action.** `?probe=1` and `?chat=1`
+  require `GUARDIAN_ADMIN_TOKEN`/`CRON_SECRET`; the route inventory now expects
+  401/403 there instead of 200, and the authorised path is covered by
+  `test-nova-diagnostics.mjs`.
+- **Documentation is verified, not asserted.** `docs/test-results.json` holds the
+  counts; `scripts/test-test-results.mjs` fails when the document, the JSON and
+  the tree disagree (it hashes `scripts/`, `src/`, `server/` and the CI workflow).
+  Superseded phase reports moved to `docs/archive/` with an index. `.env.example`
+  documents the platform-provided Vercel variables, and `audit:env` now allows
+  Vite's own `import.meta.env` booleans while still failing on any undocumented
+  `VITE_` name.
+- **Python is in CI.** A `python · COSMORA_AI_v3` job installs the pinned
+  requirements, runs the 107 unit tests and the synthetic smoke run.
+- **Bundle budgets are enforced.** `scripts/check-bundle-size.mjs` runs as part of
+  `npm run build` and fails on an entry chunk > 120 kB gzip, any chunk > 200 kB,
+  all JS > 2400 kB or all CSS > 130 kB.
+
+### Verified
+
+- `npm run lint` — clean (0 errors, 0 warnings).
+- `npm test` — 1637 pass / 0 fail across 151 test files.
+- `npm run build` — 153 precached entries, `check:pwa` ok, `check:bundle-size` ok.
+- `npm run audit:env` — 53 variables, 0 undocumented, no secret in browser code.
+- `COSMORA_AI_v3` — 107 unit tests pass; the synthetic run writes its artefacts.
+- Not verified: CI itself (nothing was pushed from this sandbox), and the browser
+  E2E suite (`test:e2e`) which needs a browser and a built server.
+
+---
+
 ## 2026-12-26 — A stale `bun.lock` was failing CI on `main`
 
 ### What changed

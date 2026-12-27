@@ -23,7 +23,7 @@
 
 ## 1. Method and evidence
 
-Read in full: `server.ts`, `server/novaChat.js`, `server/nasaRoutes.ts`, `server/{earthIntelligence,spaceVideos,communityVideos}.ts`, `api/*`, `vercel.json`, `vite.config.ts`, `tsconfig.json`, `package.json`, `.env.example`, `src/App.tsx`, `src/main.tsx`, `src/components/NasaAi.jsx`, `src/ui/*`, `src/pages/home/*`, `src/i18n*`, `src/styles/tokens.css`, `src/hooks/*`, `lib/nasaApi.js`, `lib/novaExport.js`, `src/utils/spaceLocalAiEngine.js`, `src/lib/earth/*`, `supabase/cosmovision.sql`, `public/{manifest.json,sw.js}`, plus the prior in-repo audits (`PHASE1_AUDIT_REPORT.md`, `docs/UX_SIMPLIFICATION_AUDIT.md`, `docs/PHASE7_FINAL_REPORT.md`).
+Read in full: `server.ts`, `server/novaChat.js`, `server/nasaRoutes.ts`, `server/{earthIntelligence,spaceVideos,communityVideos}.ts`, `api/*`, `vercel.json`, `vite.config.ts`, `tsconfig.json`, `package.json`, `.env.example`, `src/App.tsx`, `src/main.tsx`, `src/components/NasaAi.jsx`, `src/ui/*`, `src/pages/home/*`, `src/i18n*`, `src/styles/tokens.css`, `src/hooks/*`, `lib/nasaApi.js`, `lib/novaExport.js`, `src/utils/spaceLocalAiEngine.js`, `src/lib/earth/*`, `supabase/cosmovision.sql`, `public/{manifest.json,sw.js}`, plus the prior in-repo audits (`PHASE1_AUDIT_REPORT.md`, `docs/UX_SIMPLIFICATION_AUDIT.md`, `docs/archive/PHASE7_FINAL_REPORT.md`).
 
 Executed (real results, not estimates):
 
