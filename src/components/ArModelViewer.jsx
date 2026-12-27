@@ -18,6 +18,7 @@ import {
 import { a11yLabel } from '../lib/a11yLabels';
 import { isSafeModelUrl, SPACECRAFT_CATALOG } from '../three/spacecraftCatalog';
 import { QRCodeSVG } from 'qrcode.react';
+import { useCameraPreview } from '../hooks/useCameraPreview';
 import { GlassModal } from '../ui/GlassModal';
 
 /**
@@ -28,6 +29,8 @@ const MODEL_VIEWER_STYLE = Object.freeze({
   width: '100%',
   height: '100%',
   outline: 'none',
+  position: 'relative',
+  backgroundColor: 'transparent',
 });
 
 const STATIC_CONFIG = Object.freeze({
@@ -91,9 +94,12 @@ const StableModelViewerCanvas = memo(function StableModelViewerCanvas({
 
     let finished = false;
     const timer = window.setTimeout(() => {
-      if (!finished && viewerRef.current === el) onError();
+      if (finished || viewerRef.current !== el) return;
+      if (el.loaded) ready();
+      else onError();
     }, 25000);
     const ready = () => {
+      if (viewerRef.current !== el) return;
       finished = true;
       window.clearTimeout(timer);
       onReady(el);
@@ -108,6 +114,7 @@ const StableModelViewerCanvas = memo(function StableModelViewerCanvas({
     observer?.observe(button, { attributes: true, attributeFilter: ['class'] });
     el.addEventListener('error', onError);
     el.addEventListener('load', ready);
+    el.addEventListener('before-render', ready);
     el.addEventListener('ar-status', status);
     if (el.loaded) ready();
     return () => {
@@ -115,6 +122,7 @@ const StableModelViewerCanvas = memo(function StableModelViewerCanvas({
       observer?.disconnect();
       el.removeEventListener('error', onError);
       el.removeEventListener('load', ready);
+      el.removeEventListener('before-render', ready);
       el.removeEventListener('ar-status', status);
     };
   }, [viewerRef, src, onError, onReady, onArStatus]);
@@ -189,6 +197,9 @@ export function ArModelViewer({
   const [activeUrl, setActiveUrl] = useState('');
   const [loadedUrl, setLoadedUrl] = useState('');
   const [arFailed, setArFailed] = useState(false);
+  const [sceneFallback, setSceneFallback] = useState(() =>
+    typeof location !== 'undefined' && new URLSearchParams(location.search).get('scene') === 'unavailable'
+  );
   const [copyFailed, setCopyFailed] = useState(false);
   const say = (en, si, ta) => lang === 'si' ? si : lang === 'ta' ? ta : en;
   const [customSrc, setCustomSrc] = useState('');
@@ -196,6 +207,7 @@ export function ArModelViewer({
   const [isCustomActive, setIsCustomActive] = useState(false);
   const [isScriptLoaded, setIsScriptLoaded] = useState(false);
   const [viewerLoadError, setViewerLoadError] = useState(false);
+  const [viewerAttempt, setViewerAttempt] = useState(0);
   const [isArSupported, setIsArSupported] = useState(false);
   const [hasModelError, setHasModelError] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
@@ -204,6 +216,8 @@ export function ArModelViewer({
   const [exposure, setExposure] = useState(1.1);
   const [isRotating, setIsRotating] = useState(autoRotate);
 
+  const { videoRef, cameraStatus, isCameraActive, startCamera, stopCamera } = useCameraPreview();
+  const previewOpen = isCameraActive || cameraStatus === 'requesting';
   const modelViewerRef = useRef(null);
   const isMountedRef = useRef(true);
 
@@ -250,14 +264,16 @@ export function ArModelViewer({
   const memoizedArModes = useMemo(() => arModes || STATIC_CONFIG.arModes, [arModes]);
 
   const handleModelError = useCallback(() => {
+    stopCamera();
     setIsArSupported(false);
     setLoadedUrl('');
     setHasModelError(true);
-  }, []);
+  }, [stopCamera]);
 
   // SSR-safe dynamic loading for bundled `@google/model-viewer` Web Component
   useEffect(() => {
     let isMounted = true;
+    let timeout;
 
     if (typeof window !== 'undefined') {
       window.litDisableDevMode = true;
@@ -270,24 +286,32 @@ export function ArModelViewer({
         return undefined;
       }
 
+      timeout = window.setTimeout(() => {
+        if (isMounted) setViewerLoadError(true);
+      }, 25000);
       import('@google/model-viewer')
         .then(() => {
-          if (isMounted) setIsScriptLoaded(true);
+          if (!isMounted) return;
+          setViewerLoadError(false);
+          setIsScriptLoaded(true);
         })
         .catch((err) => {
           console.warn('[ArModelViewer] model-viewer chunk failed to load:', err);
           if (isMounted) setViewerLoadError(true);
-        });
+        })
+        .finally(() => window.clearTimeout(timeout));
     }
 
     return () => {
       isMounted = false;
+      window.clearTimeout(timeout);
     };
-  }, []);
+  }, [viewerAttempt]);
 
   useEffect(() => {
     setHasModelError(false);
-  }, [memoizedSrc]);
+    stopCamera();
+  }, [memoizedSrc, ar, stopCamera]);
 
   const onReady = useCallback((viewer) => {
     if (modelViewerRef.current !== viewer) return;
@@ -297,13 +321,16 @@ export function ArModelViewer({
   const onArStatus = useCallback((status, viewer) => {
     if (modelViewerRef.current !== viewer) return;
     setIsArSupported(Boolean(viewer.canActivateAR));
-    if (status === 'failed') setArFailed(true);
+    // model-viewer also fires "failed" when we intentionally switch off AR
+    // to release the lens for the browser preview.
+    if (status === 'failed' && viewer.ar !== false) setArFailed(true);
     if (status === 'session-started' || status === 'object-placed') setArFailed(false);
   }, []);
   const ready = loadedUrl === memoizedSrc && !hasModelError;
   const handleTriggerAR = async () => {
     const viewer = modelViewerRef.current;
     // Activate within the click. An awaited XR probe can consume the user's gesture.
+    if (previewOpen) return;
     if (!ready || !viewer?.canActivateAR || !ar) {
       if (!src && !isCustomActive) setShowQrModal(true);
       else setArFailed(true);
@@ -320,6 +347,7 @@ export function ArModelViewer({
     setCopyFailed(false);
     if (src || typeof window === 'undefined' || !location.pathname.startsWith('/explore/')) return;
     const url = new URL(location.href);
+    url.searchParams.delete('scene');
     if (isCustomActive) url.searchParams.delete('model');
     else url.searchParams.set('model', selectedModel.id);
     window.history.replaceState(window.history.state, '', url);
@@ -332,6 +360,7 @@ export function ArModelViewer({
 
   const handleSelectCatalogModel = useCallback(
     (model) => {
+      setSceneFallback(false);
       setIsCustomActive(false);
       setCustomUrlError('');
       setSelectedModel(model);
@@ -349,6 +378,7 @@ export function ArModelViewer({
         return;
       }
       setCustomUrlError('');
+      setSceneFallback(false);
       setActiveUrl(trimmed);
       setIsCustomActive(true);
     },
@@ -365,18 +395,7 @@ export function ArModelViewer({
   const handleRetryViewer = useCallback(() => {
     setViewerLoadError(false);
     setIsScriptLoaded(false);
-    if (typeof window !== 'undefined' && window.customElements && window.customElements.get('model-viewer')) {
-      setIsScriptLoaded(true);
-      return;
-    }
-    import('@google/model-viewer')
-      .then(() => {
-        if (isMountedRef.current) setIsScriptLoaded(true);
-      })
-      .catch((err) => {
-        console.warn('[ArModelViewer] model-viewer retry failed:', err);
-        if (isMountedRef.current) setViewerLoadError(true);
-      });
+    setViewerAttempt(value => value + 1);
   }, []);
 
   const handleResetCamera = useCallback(() => {
@@ -395,23 +414,39 @@ export function ArModelViewer({
     [lang]
   );
 
+  const quickLookSupported = useMemo(() => {
+    if (typeof document === 'undefined') return false;
+    try { return document.createElement('a').relList?.supports?.('ar') === true; }
+    catch { return false; } // Some browsers expose supports() without rel tokens.
+  }, []);
   const mobileArUrl = typeof window !== 'undefined' && !isCustomActive && !src
     ? new URL('/explore/ar?model=' + encodeURIComponent(selectedModel.id), location.origin).href : '';
+
+  // An Android device may support the native viewer even if WebGL fails
+  // or the browser cannot start WebXR. Only send bundled, same-origin models.
+  const androidIntent = ar && mobileArUrl && location.protocol === 'https:' &&
+    /Android/i.test(navigator.userAgent) && memoizedArModes.split(' ').includes('scene-viewer')
+    ? 'intent://arvr.google.com/scene-viewer/1.2?mode=ar_preferred&file=' +
+      encodeURIComponent(new URL(selectedModel.src, location.origin).href) +
+      '#Intent;scheme=https;package=com.google.android.googlequicksearchbox;action=android.intent.action.VIEW;' +
+      'S.browser_fallback_url=' + encodeURIComponent(mobileArUrl + '&scene=unavailable') + ';end;'
+    : '';
 
   const handleCopyLink = useCallback(async () => {
     if (!mobileArUrl || !navigator.clipboard) { setCopyFailed(true); return; }
     try {
       await navigator.clipboard.writeText(mobileArUrl);
+      if (!isMountedRef.current) return;
       setCopyFailed(false);
       setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
+      setTimeout(() => { if (isMountedRef.current) setCopiedLink(false); }, 2000);
     } catch {
-      setCopyFailed(true);
+      if (isMountedRef.current) setCopyFailed(true);
     }
   }, [mobileArUrl]);
 
   return (
-    <div id="ar-room" style={{ scrollMarginTop: 80 }} className={`w-full min-w-0 bg-surface/65 border border-line rounded-3xl p-4 sm:p-6 shadow-2xl space-y-5 font-sans text-ink glass-strong relative overflow-hidden ${className}`}>
+    <div id="ar-room" data-no-swipe style={{ scrollMarginTop: 80 }} className={`w-full min-w-0 bg-surface/65 border border-line rounded-3xl p-4 sm:p-6 shadow-2xl space-y-5 font-sans text-ink glass-strong relative overflow-hidden ${className}`}>
       {/* Background Ambient Glows */}
       <div className="absolute -top-32 -right-32 w-72 h-72 bg-cyan-600/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-32 -left-32 w-72 h-72 bg-purple-600/10 rounded-full blur-3xl pointer-events-none" />
@@ -437,12 +472,13 @@ export function ArModelViewer({
               </h3>
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 flex items-center gap-1.5 shadow-sm">
                 <Sparkles className="w-3 h-3 text-cyan-400" />
-                {lang === 'si' ? 'යෙදුමක් බාගත කිරීමට අවශ්‍ය නැත' : lang === 'ta' ? 'ஆப் பதிவிறக்கம் தேவையில்லை' : 'No App Download Needed'}
+                {isCameraActive ? say('Camera preview', 'කැමරා පෙරදසුන', 'கேமரா முன்னோட்டம்')
+                  : say('3D preview', '3D පෙරදසුන', '3D முன்னோட்டம்')}
               </span>
             </div>
             <p className="text-xs text-ink-3 mt-0.5">
               {lang === 'si'
-                ? 'ඔබේ දුරකථන කැමරාව භාවිතා කර සැබෑ ප්‍රමාණයේ නාසා අභ්‍යවකාශ යානා ඔබේ ගෙබිම හෝ මේසය මත තබා නිරීක්ෂණය කරන්න.'
+                ? 'AR සහාය ඇති දුරකථනයකින් හෝ ටැබ් එකකින් යානයේ කුඩා ආකෘතියක් බිම හෝ මේසය මත තබා බලන්න.'
                 : lang === 'ta'
                 ? 'உங்கள் தொலைபேசி கேமரா மூலம் நாசா விண்கலங்களை உங்கள் அறையின் தரையில் அல்லது மேசையில் நேரில் வைத்துப் பாருங்கள்.'
                 : 'Use your phone camera to place scaled spacecraft models right on your floor or desk.'}
@@ -456,7 +492,7 @@ export function ArModelViewer({
             type="button"
             hidden={!mobileArUrl}
             style={!mobileArUrl ? {display: 'none'} : undefined}
-            onClick={() => setShowQrModal(true)}
+            onClick={() => { stopCamera(); setShowQrModal(true); }}
             className="px-3.5 py-2.5 rounded-[10px] bg-surface-2/80 border border-cyan-500/35 hover:border-cyan-400 text-cyan-200 hover:text-white font-mono text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-sm"
             title="Scan QR Code to open AR on your Phone or Tablet"
           >
@@ -466,39 +502,89 @@ export function ArModelViewer({
             </span>
           </button>
 
-          <button
+          {ar && ready && <button type="button"
+            data-testid="room-camera-toggle"
+            className="lg-btn inline-flex min-h-11 items-center gap-2 rounded-xl border border-cyan-400/40 px-3 text-sm text-cyan-200"
+            aria-pressed={previewOpen} aria-describedby="room-camera-note"
+            onClick={() => {
+              if (previewOpen) stopCamera();
+              else { setArFailed(false); void startCamera(); }
+            }}>
+            <Camera size={16} aria-hidden="true" />
+            {previewOpen
+              ? say('Stop camera', 'කැමරාව නවතන්න', 'கேமராவை நிறுத்து')
+              : say('Camera preview', 'කැමරා පෙරදසුන', 'கேமரா முன்னோட்டம்')}
+          </button>}
+          {androidIntent && !previewOpen && !sceneFallback && (arFailed || (ready && !isArSupported) || viewerLoadError || hasModelError) && (
+            <a href={androidIntent} className="lg-btn inline-flex min-h-11 items-center gap-2 rounded-xl border border-cyan-400/40 px-3 text-sm text-cyan-200">
+              <Smartphone size={16} aria-hidden="true" />
+              {say('Open in Scene Viewer', 'Scene Viewer තුළ විවෘත කරන්න', 'Scene Viewer இல் திறக்கவும்')}
+            </a>
+          )}
+          {ar && !previewOpen && !sceneFallback && !viewerLoadError && !hasModelError && (!ready || isArSupported) && <button
             type="button"
             disabled={!ready}
-            hidden={!ar || viewerLoadError || hasModelError}
-            style={!ar || viewerLoadError || hasModelError ? {display: 'none'} : undefined}
             onClick={handleTriggerAR}
             className="px-4 py-2.5 rounded-[10px] bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-mono text-xs font-bold transition shadow-lg shadow-cyan-900/40 flex items-center gap-2 cursor-pointer active:scale-95 transform"
             title="Launch Augmented Reality camera mode"
           >
             <Smartphone className="w-4 h-4 text-cyan-200" />
             <span>{!ready ? say('Loading model…','ආකෘතිය පූරණය වෙමින්…','மாதிரி ஏற்றப்படுகிறது…')
-              : isArSupported ? say('Launch AR Camera','AR කැමරාව ආරම්භ කරන්න','AR கேமராவைத் தொடங்கு')
-              : say('AR options','AR විකල්ප','AR விருப்பங்கள்')}</span>
-          </button>
+              : say('Launch AR Camera','AR කැමරාව ආරම්භ කරන්න','AR கேமராவைத் தொடங்கு')}</span>
+          </button>}
         </div>
       </div>
 
-      {ready && ar && !isArSupported && !arFailed && <p className="text-sm text-ink-2" role="status">{say(
-        '3D preview only on this device. For AR, open the link in Safari on iPhone or Chrome on a compatible Android phone over HTTPS.',
-        'මෙම උපාංගයේ 3D දර්ශනය භාවිත කරන්න. AR සඳහා iPhone එකක Safari හෝ සුදුසු Android දුරකථනයක Chrome තුළ HTTPS සබැඳිය විවෘත කරන්න.',
+      {ar && ready && <p id="room-camera-note" role="status" className="text-xs text-ink-2 leading-relaxed">
+        {cameraStatus === 'requesting' ? say(
+          'Allow camera access in your browser to start the preview.',
+          'පෙරදසුන සඳහා බ්‍රවුසරයේ කැමරා අවසරය දෙන්න.',
+          'முன்னோட்டத்தைத் தொடங்க உலாவியில் கேமராவை அனுமதிக்கவும்.'
+        ) : cameraStatus === 'denied' ? say(
+          'Camera access is blocked. Allow the camera in site settings, then try again.',
+          'කැමරාව අවහිර කර ඇත. බ්‍රවුසරයේ අඩවි සැකසුම්වලින් කැමරාවට අවසර දී නැවත උත්සාහ කරන්න.',
+          'கேமரா தடுக்கப்பட்டுள்ளது. தள அமைப்புகளில் அனுமதித்து மீண்டும் முயலவும்.'
+        ) : cameraStatus === 'unsupported' ? say(
+          'No camera is available. Use HTTPS in a browser with camera access.',
+          'කැමරාව භාවිත කළ නොහැක. කැමරා ප්‍රවේශය ඇති බ්‍රවුසරයක HTTPS සබැඳිය විවෘත කරන්න.',
+          'கேமரா கிடைக்கவில்லை. கேமரா வசதியுள்ள உலாவியில் HTTPS இணைப்பைத் திறக்கவும்.'
+        ) : cameraStatus === 'error' ? say(
+          'Close any other app using your camera and try again.',
+          'කැමරාව භාවිත කරන වෙනත් යෙදුම් වසා නැවත උත්සාහ කරන්න.',
+          'கேமராவைப் பயன்படுத்தும் பிற செயலிகளை மூடிவிட்டு மீண்டும் முயலவும்.'
+        ) : say(
+          'Camera preview keeps the model on screen without surface tracking. Video stays on this device.',
+          'කැමරා පෙරදසුනේ යානය තිරයේ රැඳෙනවා. බිම හඳුනාගන්නේ නැහැ. කැමරා දර්ශනය උපාංගයෙන් පිටතට යවන්නේ නැහැ.',
+          'கேமரா முன்னோட்டத்தில் மாதிரி திரையில் இருக்கும். தரையைக் கண்டறியாது. காணொளி சாதனத்திலேயே இருக்கும்.'
+        )}
+        {cameraStatus === 'denied' && mobileArUrl && <> <a className="underline" href={mobileArUrl}>
+          {say('Reopen viewer', 'දර්ශකය නැවත විවෘත කරන්න', 'மீண்டும் திறக்கவும்')}
+        </a></>}
+      </p>}
+      {sceneFallback && !previewOpen && <p role="status" className="text-sm text-ink-2">{say(
+        'Scene Viewer did not open. Check the Google app and Google Play Services for AR, or use the 3D preview.',
+        'Scene Viewer විවෘත වුණේ නැහැ. Google යෙදුම සහ Google Play Services for AR පරීක්ෂා කරන්න. 3D පෙරදසුනත් භාවිත කරන්න පුළුවන්.',
+        'Scene Viewer திறக்கவில்லை. Google செயலியையும் Google Play Services for AR சேவையையும் சரிபார்க்கவும் அல்லது 3D முன்னோட்டத்தைப் பயன்படுத்தவும்.'
+      )}</p>}
+      {ready && ar && !previewOpen && !isArSupported && !arFailed && !sceneFallback && !androidIntent && <p className="text-sm text-ink-2" role="status">{say(
+        'For surface tracking, open the link in Safari on iPhone or Chrome on a compatible Android phone over HTTPS.',
+        'යානය මේසය මත රඳවා බැලීමට iPhone එකක Safari හෝ සුදුසු Android දුරකථනයක Chrome තුළ HTTPS සබැඳිය විවෘත කරන්න.',
         'இந்தச் சாதனத்தில் 3D காட்சியைப் பயன்படுத்தவும். AR க்கு iPhone Safari அல்லது இணக்கமான Android Chrome இல் HTTPS இணைப்பைத் திறக்கவும்.'
       )}</p>}
-      {arFailed && <p role="status" className="text-sm text-ink-2">{say(
+      {arFailed && !previewOpen && <p role="status" className="text-sm text-ink-2">{say(
         'AR is unavailable here. Open this model in Safari on iOS or Chrome on a compatible Android phone. You can keep using the 3D viewer.',
         'මෙහි AR විවෘත කළ නොහැක. සුදුසු දුරකථනයක Safari හෝ Chrome භාවිත කරන්න. මෙතැන 3D දර්ශනය දිගටම බලන්න පුළුවන්.',
         'இங்கே AR கிடைக்கவில்லை. இணக்கமான தொலைபேசியில் Safari அல்லது Chrome பயன்படுத்தவும். இங்கே 3D காட்சியைத் தொடரலாம்.'
       )}</p>}
 
-      {ar && memoizedIosSrc && typeof document !== 'undefined' && document.createElement('a').relList?.supports?.('ar') &&
+      {ar && !previewOpen && memoizedIosSrc && quickLookSupported &&
         <a rel="ar" className="lg-btn" href={memoizedIosSrc}><img alt="Quick Look" width="28" height="28" src="/brand/nova-mark.svg" /> Quick Look · {getModelTitle(selectedModel)}</a>}
 
       {/* 3D WebGL / WebXR Viewport */}
       <div className="relative w-full h-[380px] sm:h-[480px] rounded-[14px] overflow-hidden border border-line/90 bg-gradient-to-b from-[#020617] via-[#070e28] to-[#020617] select-none shadow-2xl flex items-center justify-center">
+        <video ref={videoRef} data-testid="room-camera-feed" aria-hidden="true" playsInline muted
+          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+          style={{ opacity: isCameraActive ? 1 : 0 }} />
         {viewerLoadError ? (
           <div className="p-6 text-center space-y-3 max-w-md">
             <div className="w-12 h-12 rounded-[14px] bg-rose-500/10 border border-rose-500/30 text-critical flex items-center justify-center mx-auto">
@@ -566,7 +652,7 @@ export function ArModelViewer({
             iosSrc={memoizedIosSrc}
             poster={memoizedPoster}
             alt={memoizedAlt}
-            ar={ar}
+            ar={ar && !previewOpen && !sceneFallback}
             arModes={memoizedArModes}
             cameraControls={cameraControls}
             cameraOrbit={memoizedCameraOrbit}
@@ -593,7 +679,8 @@ export function ArModelViewer({
                 ready && isArSupported ? 'bg-emerald-400 animate-ping' : 'bg-ink-4'
               }`}
             />
-            {ready && isArSupported
+            {isCameraActive ? say('Camera preview', 'කැමරා පෙරදසුන', 'கேமரா முன்னோட்டம்')
+              : ready && isArSupported
               ? lang === 'si'
                 ? 'AR සූදානම්'
                 : lang === 'ta'
@@ -735,7 +822,11 @@ export function ArModelViewer({
                 : 'Using a Phone or Tablet?'}
             </p>
             <p className="text-ink-3 mt-0.5 leading-relaxed">
-              {lang === 'si'
+              {ready && (!isArSupported || sceneFallback || arFailed || previewOpen) ? say(
+                'Choose Camera preview and allow camera access to see the spacecraft over your surroundings. Drag the model to turn it.',
+                '“කැමරා පෙරදසුන” ඔබා කැමරාවට අවසර දෙන්න. යානය හැරවීමට තිරය මත අදින්න.',
+                'கேமரா முன்னோட்டத்தைத் தேர்ந்தெடுத்து அனுமதி கொடுக்கவும். விண்கலத்தைச் சுழற்ற திரையில் இழுக்கவும்.'
+              ) : lang === 'si'
                 ? 'යානයක් තෝරා "AR කැමරාව ආරම්භ කරන්න" ඔබා, කැමරාව බිම වෙත යොමු කරන්න.'
                 : lang === 'ta'
                 ? 'விண்கலத்தைத் தேர்ந்தெடுத்து "AR கேமராவைத் தொடங்கு" என்பதைத் தட்டி தரையை நோக்கிப் பிடியுங்கள்.'
@@ -773,7 +864,7 @@ export function ArModelViewer({
             </span>
             <span className="text-ink-4">•</span>
             <span className="text-[10px] font-mono text-signal">
-              {lang === 'si' ? 'Android සහ iPhone AR සහාය' : lang === 'ta' ? 'Android & iPhone AR ஆதரவு' : 'Works on Android & iPhone'}
+              {say('AR on compatible devices', 'AR සහාය ඇති උපාංග සඳහා', 'இணக்கமான சாதனங்களில் AR')}
             </span>
           </div>
 
@@ -849,7 +940,7 @@ export function ArModelViewer({
               className="lg-btn inline-flex min-h-10 items-center gap-1.5 rounded-[10px] border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 font-mono text-xs text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
             >
               {copiedLink ? <Check className="h-3.5 w-3.5 text-signal" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
-              <span>{copiedLink ? 'Copied AR URL' : 'Copy AR Link'}</span>
+              <span>{copiedLink ? say('Copied AR URL', 'සබැඳිය පිටපත් කළා', 'இணைப்பு நகலெடுக்கப்பட்டது') : say('Copy AR Link','AR සබැඳිය පිටපත් කරන්න','AR இணைப்பை நகலெடு')}</span>
             </button>
           </div>
 

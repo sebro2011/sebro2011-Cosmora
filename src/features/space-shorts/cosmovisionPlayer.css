@@ -1,60 +1,67 @@
-/*
- * CosmoVision — Liquid Glass player chrome.
- *
- * Layered on top of the existing dark/cyan space-shorts tokens (--ss-line, --ss-ink,
- * #6cd7eb …). Additive only: nothing here redefines the page, the cards or the feed.
- * The glass is real translucency (backdrop-filter) over the video itself, with a
- * single cyan ambient glow so the frame reads as floating rather than pasted on.
- */
-
+/* A separate control deck keeps the full video frame visible, even on a phone. */
+:is(.ss-film-frame, .ss-portrait-frame, .ss-landscape-frame):has(> .cv-player) {
+  aspect-ratio: auto;
+  align-self: center;
+  min-width: 0;
+}
+.ss-gallery-player .ss-landscape-frame:has(> .cv-player) { align-self: start; }
 .cv-player {
-  --cv-glow: 104, 214, 255;
-  --cv-glass-hi: rgba(255, 255, 255, .17);
-  --cv-glass-lo: rgba(255, 255, 255, .05);
+  --cv-glass-hi: rgba(255, 255, 255, .12);
+  --cv-glass-lo: rgba(255, 255, 255, .04);
   --cv-stroke: rgba(255, 255, 255, .16);
-  position: absolute;
-  inset: 0;
-  display: block;
-  overflow: hidden;
+  --cv-aspect: 16 / 9;
+  display: grid;
+  grid-template: auto auto auto / minmax(0, 1fr);
+  position: relative;
   border-radius: inherit;
-  background: #000;
+  background: #070f1b;
   color: #eef6ff;
   isolation: isolate;
   container-type: inline-size;
   outline: none;
   -webkit-tap-highlight-color: transparent;
 }
-.cv-player:focus-visible { outline: 2px solid rgba(150, 226, 255, .8); outline-offset: -2px; }
-
-/* --- engine ------------------------------------------------------------- */
-.cv-engine,
-.cv-engine > div,
-.cv-engine iframe {
-  position: absolute;
-  inset: 0;
+.cv-player[data-format='portrait'] { --cv-aspect: 9 / 16; }
+.cv-player:focus-visible, .ss-gallery-player:focus-visible { outline: 2px solid #96e2ff; outline-offset: -2px; }
+.cv-engine, .cv-native iframe {
+  grid-area: 2 / 1;
+  position: relative;
   width: 100%;
-  height: 100%;
+  aspect-ratio: var(--cv-aspect);
+  min-height: 200px;
   border: 0;
+  background: #000;
 }
-/* The chrome is ours; the iframe must not intercept taps or paint YouTube UI. */
-.cv-engine iframe { pointer-events: none; }
-
-/* --- ambient glow / spatial depth --------------------------------------- */
-.cv-player::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07), inset 0 0 70px rgba(2, 8, 16, .55);
-  background:
-    radial-gradient(130% 78% at 50% 118%, rgba(var(--cv-glow), .26), transparent 62%),
-    radial-gradient(90% 60% at 50% -12%, rgba(var(--cv-glow), .13), transparent 66%);
+.cv-engine > div, .cv-engine iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.cv-native { display: contents; }
+.cv-native-tools { grid-row: 1; display: flex; align-items: center; font-size: 12px; }
+.cv-native-tools :is(button,a) { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 44px; gap: 6px; color: #bdeeff; }
+.cv-native-tools a { flex: 1; }
+.cv-surface {
+  grid-area: 3 / 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  color: #bdeeff;
+  font-size: 12px;
+  cursor: pointer;
 }
-
-/* --- tap surface -------------------------------------------------------- */
-.cv-surface { position: absolute; inset: 0; z-index: 4; cursor: pointer; }
+.cv-surface > span:first-child { font: 11px var(--font-mono); white-space: nowrap; }
+.cv-speed {
+  border-radius: 10px;
+  border: 1px solid var(--cv-stroke, #ffffff38);
+  padding: 0 5px;
+  font: 600 12px var(--font-mono);
+  height: 38px;
+  color: #cef5ff;
+  background: #142537;
+  cursor: pointer;
+  color-scheme: dark;
+}
+.cv-speed:focus-visible, .cv-surface:focus-visible { outline: 2px solid #96e2ff; outline-offset: -2px; }
 
 /* --- glass primitives --------------------------------------------------- */
 .cv-glass {
@@ -85,7 +92,7 @@
 .cv-glass:disabled { opacity: .38; cursor: not-allowed; }
 
 .cv-icon { width: 38px; min-width: 38px; height: 38px; min-height: 38px; padding: 0; border-radius: 50%; }
-.cv-play {
+.cv-glass.cv-play {
   width: 48px;
   min-width: 48px;
   height: 48px;
@@ -97,69 +104,44 @@
   box-shadow: 0 10px 26px rgba(92, 198, 236, .32), inset 0 1px 0 #fff;
   color: #05121d;
 }
-.cv-play:hover { background: #fff; color: #04101a; }
+.cv-glass.cv-play:hover { background: #fff; color: #04101a; }
 .cv-skip { min-width: 0; padding: 0 11px; font-family: var(--font-mono); font-size: 10px; letter-spacing: .04em; }
 .cv-skip span { line-height: 1; }
 
-/* --- top bar ------------------------------------------------------------ */
 .cv-top {
-  position: absolute;
-  z-index: 6;
-  top: 0;
-  right: 0;
-  left: 0;
+  grid-area: 1 / 1;
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px 12px 34px;
-  background: linear-gradient(180deg, rgba(1, 5, 11, .72), rgba(1, 5, 11, 0));
-  transition: opacity .3s ease, transform .3s ease;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--cv-stroke);
 }
-.cv-top[data-compact='true'] {
-  z-index: 8;
-  left: auto;
-  padding: 6px;
-  background: none;
-  pointer-events: none;
-}
-.cv-top[data-compact='true'] .cv-title { display: none; }
-.cv-top[data-compact='true'] button { pointer-events: auto; }
-.cv-top[data-visible='false'] { opacity: 0; transform: translateY(-8px); pointer-events: none; }
+.cv-top[data-compact='true']:not(:has(button)) { display: none; }
 .cv-title {
   flex: 1;
   min-width: 0;
   margin: 0;
-  padding: 9px 4px 0;
   overflow: hidden;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: rgba(240, 248, 255, .94);
-  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #c2d7e4;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.45;
-  text-shadow: 0 1px 12px rgba(0, 0, 0, .55);
 }
-
-/* --- bottom chrome ------------------------------------------------------ */
 .cv-bottom {
-  position: absolute;
-  z-index: 6;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  display: grid;
-  gap: 2px;
-  padding: 46px 12px 12px;
-  background: linear-gradient(0deg, rgba(1, 5, 11, .9), rgba(1, 5, 11, .58) 48%, rgba(1, 5, 11, 0));
-  transition: opacity .3s ease, transform .3s ease;
+  grid-area: 3 / 1;
+  min-width: 0;
+  padding: 0 14px 12px;
+  border-top: 1px solid #ffffff1f;
+  background: linear-gradient(110deg, #10283a, #091626 55%, #0f1d32);
+  transition: opacity .2s;
 }
-.cv-bottom[data-visible='false'] { opacity: 0; transform: translateY(12px); pointer-events: none; }
-
-.cv-timeline-wrap { position: relative; padding: 9px 0 7px; }
+.cv-bottom[data-visible='false'] { opacity: 0; visibility: hidden; pointer-events: none; }
+.cv-timeline-wrap { position: relative; padding: 14px 0; }
 .cv-timeline-rail {
   position: relative;
-  height: 4px;
+  height: 5px;
   overflow: hidden;
   border-radius: 999px;
   background: rgba(255, 255, 255, .19);
@@ -167,7 +149,7 @@
   transition: height .16s ease, box-shadow .16s ease;
 }
 .cv-timeline-wrap:hover .cv-timeline-rail,
-.cv-timeline-wrap:focus-within .cv-timeline-rail { height: 7px; }
+.cv-timeline-wrap:focus-within .cv-timeline-rail { box-shadow: 0 0 10px rgba(108,215,235,.38); }
 .cv-timeline-wrap:focus-within .cv-timeline-rail { box-shadow: 0 0 0 2px rgba(158, 232, 255, .55); }
 .cv-timeline-buffer { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: rgba(255, 255, 255, .22); }
 .cv-timeline-played {
@@ -212,7 +194,7 @@
 .cv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .cv-cluster { display: flex; align-items: center; gap: 7px; }
 .cv-cluster-end { margin-left: auto; }
-.cv-times { display: flex; align-items: baseline; gap: 4px; margin-left: auto; color: rgba(226, 240, 250, .92); font-family: var(--font-mono); font-size: 10px; letter-spacing: .03em; white-space: nowrap; }
+.cv-times { display: flex; font-variant-numeric: tabular-nums; align-items: baseline; gap: 4px; margin-left: auto; color: rgba(226, 240, 250, .92); font-family: var(--font-mono); font-size: 10px; letter-spacing: .03em; white-space: nowrap; }
 .cv-time-left { color: rgba(198, 218, 233, .78); }
 .cv-time-sep { color: rgba(198, 218, 233, .45); }
 
@@ -251,8 +233,8 @@
 
 /* --- loading / error ---------------------------------------------------- */
 .cv-state {
-  position: absolute;
-  inset: 0;
+  grid-area: 2 / 1;
+  position: relative;
   z-index: 7;
   display: grid;
   align-content: center;
@@ -306,32 +288,46 @@
 /* --- portrait / narrow containers (feed frame is 260–286 px) ------------ */
 @container (max-width: 440px) {
   .cv-icon { width: 34px; min-width: 34px; height: 34px; min-height: 34px; }
-  .cv-play { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
-  .cv-glass { min-height: 33px; padding: 0 10px; }
+  .cv-glass.cv-play { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  .cv-glass { min-height: 38px; padding: 0 10px; }
+  .cv-glass.cv-icon { padding: 0; min-width: 38px; }
+  .cv-top { padding: 6px; gap: 5px; }
+  .cv-bottom { padding: 0 9px 9px; }
+  .cv-volume-slider { min-width: 30px; }
+  .cv-title { display: none; }
+  .cv-speed { margin-right: auto; }
   .cv-skip { padding: 0 8px; }
-  .cv-skip span { display: none; }
-  .cv-times { font-size: 9px; }
+  .cv-skip { min-width: 38px; }
+  .cv-times { font-size: 10px; }
   .cv-keyhint { display: none; }
-  .cv-volume-slider { width: 100%; min-width: 60px; }
+  .cv-volume-slider { width: 100%; min-width: 30px; }
   .cv-cluster-end { flex: 1 1 100%; margin-left: 0; justify-content: space-between; }
-  .cv-volume { flex: 1; }
+  .cv-volume { flex: 1; min-width: 0; }
   .cv-toast { bottom: 118px; }
 }
 
-/* --- fullscreen --------------------------------------------------------- */
-.cv-player:fullscreen,
-.cv-player:-webkit-full-screen {
-  position: fixed;
-  inset: 0;
+@container (max-width: 265px) {
+  .cv-skip span, .cv-volume-slider { display: none; }
+  .cv-cluster { gap: 4px; }
+  .cv-row { gap: 6px; }
+}
+@container (min-width: 441px) and (max-width: 630px) {
+  .cv-cluster-end { flex: 1 1 100%; justify-content: flex-end; }
+  .cv-volume { margin-right: auto; }
+  .cv-keyhint { display: none; }
+}
+.cv-player:is(:fullscreen, :-webkit-full-screen) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
   width: 100%;
   height: 100%;
   border-radius: 0;
   background: #000;
 }
-.cv-player:fullscreen .cv-engine iframe { object-fit: contain; }
-.cv-player:fullscreen .cv-bottom { padding: 60px 26px 22px; }
-.cv-player:fullscreen .cv-top { padding: 22px 22px 40px; }
-.cv-player:fullscreen .cv-title { font-size: 14px; }
+.cv-player:is(:fullscreen, :-webkit-full-screen) :is(.cv-engine, .cv-native iframe) {
+  height: 100%;
+  min-height: 0;
+  aspect-ratio: auto;
+}
 
 /* Safari ignores backdrop-filter on nested stacks in older builds; the gradient
    alone keeps the glass readable, so nothing breaks without the blur. */
@@ -379,6 +375,8 @@
   right: 0;
   bottom: calc(100% + 8px);
   display: grid;
+  max-height: min(40dvh, 200px);
+  overflow-y: auto;
   min-width: 132px;
   max-width: 190px;
   padding: 5px;
@@ -407,19 +405,27 @@
 .cv-captions-option[aria-pressed='true'] { background: rgba(108, 215, 235, .22); color: #c8f4ff; }
 .cv-captions-option:focus-visible { outline: 2px solid rgba(158, 232, 255, .9); outline-offset: -2px; }
 
-/* Reserve actual space for the embed and keep recovery controls outside it. */
-.ss-gallery-player { scroll-margin-top: 88px; }
-.ss-gallery-player .ss-landscape-frame { width: 100%; align-self: start; }
-.ss-gallery-player .ss-landscape-frame, .ss-film-frame.is-format-unknown { min-height: 242px; }
-.cv-player[data-status='native']::after { display: none; }
-.cv-native { height: 100%; display: grid; grid-template-rows: 40px minmax(0,1fr); }
-.cv-native iframe { width: 100%; height: 100%; border: 0; }
-.cv-native-tools { background: #0b1723; display: flex; align-items: center; font-size: 12px; }
-.cv-native-tools :is(button,a) { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 40px; gap: 6px; color: #bdeeff; }
-.cv-native-tools a { flex: 1; }
-@container (max-width: 440px) {
-  .cv-glass.cv-icon { padding: 0; }
-  .cv-volume-slider { min-width: 30px; }
-  .cv-top { padding: 6px; }
-  .cv-bottom { padding: 12px 8px 8px; }
+/* The queue stays alongside the video until the viewer chooses the wide view. */
+.ss-gallery-player { scroll-margin-top: 88px; background: linear-gradient(135deg, #0a1a2a, #080f1e); }
+.ss-gallery-player-content { grid-template-columns: minmax(0, 2.2fr) minmax(250px, 1fr); }
+.ss-gallery-player .ss-landscape-frame { width: 100%; }
+.ss-gallery-player-heading { min-height: 54px; padding: 4px 12px 4px 20px; flex-wrap: wrap; gap: 4px; color: #b4efff; }
+.ss-transport { display: flex; align-items: center; gap: 4px; }
+.ss-transport > span { text-align: center; letter-spacing: 0; font-size: 11px; }
+.ss-transport button { min-height: 40px; min-width: 40px; cursor: pointer; border-radius: 12px; }
+.ss-transport button:disabled { opacity: .4; cursor: default; }
+.ss-transport button[aria-pressed=true] { background: #68d8fb30; color: #a6ecff; }
+.ss-gallery-player[data-theater=true] .ss-gallery-player-content { grid-template-columns: minmax(0,1fr); }
+@media (min-width: 801px) {
+  .ss-gallery-player[data-theater=true] .ss-gallery-player-copy {
+    display: grid; grid-template-columns: minmax(0, 2fr) minmax(235px, 1fr); column-gap: 24px; align-items: start;
+  }
+  .ss-gallery-player[data-theater=true] .ss-related { grid-area: 1 / 2 / span 5; margin-top: 0; }
 }
+@media (max-width: 800px) {
+  .ss-gallery-player-content { grid-template-columns: minmax(0,1fr); gap: 16px; padding: 10px; }
+  .ss-gallery-player-heading { padding-inline: 10px; letter-spacing: .07em; }
+  .ss-transport .ss-theater-toggle { display: none; }
+  .ss-transport { gap: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .cv-bottom, .cv-glass { transition: none; } }

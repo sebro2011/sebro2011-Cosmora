@@ -25,6 +25,8 @@ import {
   CalendarDays,
   ExternalLink,
   Film,
+  LayoutGrid,
+  List,
   Loader2,
   MessageSquare,
   Newspaper,
@@ -32,7 +34,9 @@ import {
   Play,
   Radio,
   RefreshCw,
+  Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { navigate } from '../../app/router';
 import { lazyWithRetry } from '../../lib/lazyWithRetry';
@@ -87,6 +91,7 @@ interface NewsPayload {
   ok: boolean;
   items: NewsItem[];
   sources: SourceReport[];
+  snapshot?: { fetchedAt: string };
   generatedAt?: string;
   cached?: boolean;
 }
@@ -121,7 +126,7 @@ function askNova(prompt: string) {
   navigate('/chat');
 }
 
-function SourceChip({ source }: { source: SourceReport }) {
+function SourceChip({ source, archived }: { source: SourceReport; archived?: boolean }) {
   const { t } = useTranslation();
   const hint = source.configured
     ? source.state === 'error'
@@ -144,22 +149,13 @@ function SourceChip({ source }: { source: SourceReport }) {
         {source.configured
           ? source.state === 'error'
             ? t('wsNewsStateError')
-            : t('wsNewsStateOk')
+            : t(archived ? 'wsNewsSaved' : 'wsNewsStateOk')
           : t('wsNewsNoKey')}
       </span>
     </span>
   );
 }
 
-/**
- * A story’s photo, or a labelled placeholder when the publisher shipped none.
- *
- * The image is decorative (`alt=""`): the headline sits beside it, so a text
- * alternative here would be announced twice. `referrerPolicy="no-referrer"`
- * stops hotlink-protected CDNs answering 403, and a failed or expired URL
- * degrades to the placeholder instead of a broken frame — the placeholder
- * names the source, it never stands in for a picture that does not exist.
- */
 /**
  * What can actually be embedded for a story: a YouTube id (played in a
  * `youtube-nocookie` iframe, which the CSP allows) or a direct video file.
@@ -171,17 +167,27 @@ function SourceChip({ source }: { source: SourceReport }) {
 export type NewsVideo = { kind: 'youtube'; id: string } | { kind: 'file'; url: string };
 
 export function describeNewsVideo(url: string | null | undefined): NewsVideo | null {
-  if (!url) return null;
-  const id = url.match(
-    /(?:youtube\.com\/(?:watch\?(?:[^"'\s]*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?:[^A-Za-z0-9_-]|$)/,
-  )?.[1];
-  if (id) return { kind: 'youtube', id };
-  if (/^https?:\/\//i.test(url) && /\.(?:mp4|webm|ogv|mov)(?:[?#]|$)/i.test(url)) return { kind: 'file', url };
-  return null;
+  if (!url || typeof url !== 'string') return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return null;
+    const { hostname, pathname, searchParams } = parsed;
+    const youtube = ['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(hostname);
+    const privacy = ['youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(hostname);
+    let id: string | null | undefined;
+    if (hostname === 'youtu.be') id = pathname.slice(1).replace(/\/$/, '');
+    else if (youtube && pathname === '/watch' && searchParams.getAll('v').length === 1) id = searchParams.get('v');
+    else if (youtube || privacy) id = pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})\/?$/)?.[1];
+    else if (/\.(?:mp4|webm|ogv|mov)$/i.test(pathname)) return { kind: 'file', url };
+    return id && /^[\w-]{11}$/.test(id) ? { kind: 'youtube', id } : null;
+  } catch { return null; }
 }
 
 /** The inline player. `title` is the story headline, so the frame is named. */
 function NewsVideoFrame({ video, title }: { video: NewsVideo; title: string }) {
+  const { t } = useTranslation();
+  const [failed, setFailed] = useState(false);
+  if (failed) return <p role="alert" className="p-4 text-sm">{t('wsNewsVideoUnavailable')}</p>;
   return (
     <div className="nova-news-card__video">
       {video.kind === 'youtube' ? (
@@ -193,7 +199,7 @@ function NewsVideoFrame({ video, title }: { video: NewsVideo; title: string }) {
           allowFullScreen
         />
       ) : (
-        <video src={video.url} controls autoPlay playsInline preload="metadata" />
+        <video src={video.url} aria-label={title} controls autoPlay playsInline preload="metadata" onError={() => setFailed(true)} />
       )}
     </div>
   );
@@ -204,8 +210,9 @@ function NewsVideoFrame({ video, title }: { video: NewsVideo; title: string }) {
  * published a video. Playback starts in place, so the reader never leaves the
  * hub to find out whether the story has a video.
  */
-function NewsCardMedia({ item, playLabel }: { item: NewsItem; playLabel: string }) {
-  const [playing, setPlaying] = useState(false);
+function NewsCardMedia({ item, playLabel, playing, onPlay }: {
+  item: NewsItem; playLabel: string; playing: boolean; onPlay: () => void;
+}) {
   const video = describeNewsVideo(item.videoUrl);
 
   if (playing && video) return <NewsVideoFrame video={video} title={item.title} />;
@@ -214,7 +221,7 @@ function NewsCardMedia({ item, playLabel }: { item: NewsItem; playLabel: string 
     <div className="nova-news-card__media">
       <NewsPhoto item={item} variant="card" />
       {video ? (
-        <button type="button" className="nova-news-card__play" onClick={() => setPlaying(true)} aria-label={playLabel}>
+        <button type="button" className="nova-news-card__play" onClick={onPlay} aria-label={playLabel}>
           <Play size={18} strokeWidth={0} fill="currentColor" aria-hidden="true" />
         </button>
       ) : null}
@@ -254,10 +261,13 @@ function NewsPhoto({ item, variant }: { item: NewsItem; variant: 'card' | 'ticke
   );
 }
 
-function NewsTicker({ items, language }: { items: NewsItem[]; language: string }) {
+function NewsTicker({ items, language, archived }: { items: NewsItem[]; language: string; archived: boolean }) {
   const { t } = useTranslation();
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const reading = focused || hovered;
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const activeIndexSafe = items.length > 0 ? activeIndex % items.length : 0;
   const activeItem = items[activeIndexSafe];
@@ -272,12 +282,12 @@ function NewsTicker({ items, language }: { items: NewsItem[]; language: string }
   }, []);
 
   useEffect(() => {
-    if (items.length < 2 || paused || prefersReducedMotion || typeof window === 'undefined') return;
+    if (items.length < 2 || paused || reading || prefersReducedMotion || typeof window === 'undefined') return;
     const timer = window.setInterval(() => {
       setActiveIndex((index) => (index + 1) % items.length);
     }, NEWS_TICKER_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [items.length, paused, prefersReducedMotion]);
+  }, [items.length, paused, reading, prefersReducedMotion, activeIndexSafe]);
 
   if (!activeItem) return null;
 
@@ -288,8 +298,10 @@ function NewsTicker({ items, language }: { items: NewsItem[]; language: string }
 
   return (
     <section
-      className={`nova-news-ticker mt-5 ${paused ? 'nova-news-ticker--paused' : ''}`}
+      className={`nova-news-ticker mt-5 ${paused || reading ? 'nova-news-ticker--paused' : ''}`}
       aria-label={t('wsNewsTickerEyebrow')}
+      onPointerEnter={event => { if (event.pointerType === 'mouse') setHovered(true); }}
+      onPointerLeave={() => setHovered(false)}
     >
       <div className="nova-news-ticker__label">
         <span className="nova-news-ticker__eyebrow">
@@ -298,7 +310,7 @@ function NewsTicker({ items, language }: { items: NewsItem[]; language: string }
         </span>
         <span className="nova-news-ticker__latest">
           <span className="nova-news-ticker__dot" aria-hidden="true" />
-          {t('wsNewsTickerLatest')}
+          {t(archived ? 'wsNewsSaved' : 'wsNewsTickerLatest')}
         </span>
       </div>
 
@@ -313,7 +325,7 @@ function NewsTicker({ items, language }: { items: NewsItem[]; language: string }
             </time>
             {describeNewsVideo(activeItem.videoUrl ?? null) ? <VideoFlag label={t('wsNewsVideoBadge')} /> : null}
           </p>
-          <a className="nova-news-ticker__title" href={activeItem.url} target="_blank" rel="noopener noreferrer">
+          <a className="nova-news-ticker__title" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} href={activeItem.url} target="_blank" rel="noopener noreferrer">
             <span>{activeItem.title}</span>
             <ArrowUpRight size={15} strokeWidth={1.9} aria-hidden="true" />
           </a>
@@ -377,6 +389,7 @@ export default function NewsSurface() {
     items: NewsItem[];
     sources: SourceReport[];
     generatedAt?: string;
+    snapshotAt?: string;
     cached?: boolean;
   }>({ status: 'loading', items: [], sources: [] });
   const [papers, setPapers] = useState<{ status: 'loading' | 'ready' | 'error'; items: PaperItem[] }>({
@@ -385,14 +398,23 @@ export default function NewsSurface() {
   });
   const [attempt, setAttempt] = useState(0);
   const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [search, setSearch] = useState('');
+  const [compact, setCompact] = useState(false);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [videoAttempt, setVideoAttempt] = useState(0);
+  const [papersAttempt, setPapersAttempt] = useState(0);
+  const [papersRequested, setPapersRequested] = useState(false);
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 25000);
+    setPlayingId(null);
     setNews({ status: 'loading', items: [], sources: [] });
     void (async () => {
       try {
         const response = await fetch(`/api/news?topic=${topic}&limit=30`, {
-          headers: { Accept: 'application/json' },
+          headers: { Accept: 'application/json' }, signal: controller.signal,
         });
         const payload = (await response.json()) as NewsPayload;
         if (!alive) return;
@@ -409,23 +431,29 @@ export default function NewsSurface() {
           items: Array.isArray(payload.items) ? payload.items : [],
           sources: Array.isArray(payload.sources) ? payload.sources : [],
           generatedAt: payload.generatedAt,
+          snapshotAt: payload.snapshot?.fetchedAt,
           cached: payload.cached === true,
         });
       } catch {
         if (alive) setNews({ status: 'error', items: [], sources: [] });
-      }
+      } finally { window.clearTimeout(timeout); }
     })();
     return () => {
       alive = false;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
   }, [topic, attempt]);
 
   useEffect(() => {
+    if (!papersRequested) return;
     let alive = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 25000);
     setPapers({ status: 'loading', items: [] });
     void (async () => {
       try {
-        const response = await fetch('/api/news/papers?limit=6', { headers: { Accept: 'application/json' } });
+        const response = await fetch('/api/news/papers?limit=6', { signal: controller.signal, headers: { Accept: 'application/json' } });
         const payload = (await response.json()) as PapersPayload;
         if (!alive) return;
         if (!response.ok || payload.ok !== true) {
@@ -435,32 +463,52 @@ export default function NewsSurface() {
         setPapers({ status: 'ready', items: Array.isArray(payload.items) ? payload.items : [] });
       } catch {
         if (alive) setPapers({ status: 'error', items: [] });
-      }
+      } finally { window.clearTimeout(timeout); }
     })();
     return () => {
       alive = false;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
-  }, [attempt]);
+  }, [papersRequested, papersAttempt]);
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const retry = useCallback(() => {
+    if (view === 'papers') setPapersAttempt(value => value + 1);
+    else if (view === 'videos') setVideoAttempt(value => value + 1);
+    else setAttempt(value => value + 1);
+  }, [view]);
 
-  // Source chips come from the stories actually received, so a source that is
-  // down or unkeyed simply has no chip here (its status is shown above).
+  // Only show publishers represented in the current feed as filter choices.
   const sourceOptions = Array.from(
     new Map(news.items.map((item) => [item.sourceId, item.sourceLabel || item.sourceId])).entries(),
   );
   // A filter that no longer matches (after a topic change or refresh) falls back to all.
   const activeSource = sourceOptions.some(([id]) => id === sourceFilter) ? sourceFilter : 'all';
-  const visibleItems = activeSource === 'all' ? news.items : news.items.filter((item) => item.sourceId === activeSource);
-
-  const updated = news.generatedAt
-    ? t('wsNewsUpdated', {
-        time: new Date(news.generatedAt).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' }),
+  const query = search.trim().toLocaleLowerCase(language);
+  const visibleItems = news.items.filter(item => {
+    if (activeSource !== 'all' && item.sourceId !== activeSource) return false;
+    return !query || [item.title, item.summary, item.sourceLabel || item.sourceId]
+      .some(value => value?.toLocaleLowerCase(language).includes(query));
+  });
+  const archived = Boolean(news.snapshotAt);
+  const timestamp = news.snapshotAt || news.generatedAt;
+  const updated = timestamp && Number.isFinite(Date.parse(timestamp))
+    ? t(archived ? 'wsNewsSnapshot' : 'wsNewsUpdated', {
+        time: new Date(timestamp).toLocaleString(language, {
+          ...(archived ? { day: 'numeric', month: 'short', year: 'numeric' } as const : {}),
+          hour: '2-digit', minute: '2-digit',
+        }),
       })
     : '';
+  const refreshing = view === 'headlines' ? news.status === 'loading' : view === 'papers' && papers.status === 'loading';
+  const clearFilters = () => {
+    setSearch('');
+    setSourceFilter('all');
+    setPlayingId(null);
+  };
 
   return (
-    <div className="mx-auto w-full max-w-[1180px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+    <div className="nova-news-hub mx-auto w-full max-w-[1180px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-ws-text-3">{t('wsWorkspace')}</p>
@@ -471,27 +519,26 @@ export default function NewsSurface() {
           <p className="mt-2 max-w-[46rem] text-[13px] leading-relaxed text-ws-text-2">{t('wsNewsSubtitle')}</p>
         </div>
         {(view === 'headlines' || view === 'papers' || view === 'videos') ? (
-          <button type="button" className="nova-btn nova-btn--secondary" onClick={retry} disabled={news.status === 'loading'}>
+          <button type="button" className="nova-btn nova-btn--secondary" onClick={retry} disabled={refreshing}>
             <RefreshCw size={13} strokeWidth={2} aria-hidden="true" />
             {t('wsNewsRefresh')}
           </button>
         ) : null}
       </header>
 
-      {news.status === 'ready' && visibleItems.length > 0 ? (
-        <NewsTicker items={visibleItems} language={language} />
-      ) : null}
-
       <div className="mt-5">
-        <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.12em] text-ws-text-3">{t('wsNewsCollections')}</p>
-        <div className="flex flex-wrap gap-2" role="group" aria-label={t('wsNewsCollections')}>
+        <div className="nova-collections" role="group" aria-label={t('wsNewsCollections')}>
           {NEWS_VIEWS.map(({ id, labelKey, icon: Icon }) => (
             <button
               key={id}
               type="button"
               className={`nova-chip inline-flex items-center gap-1.5 ${view === id ? 'nova-chip--active' : ''}`}
               aria-pressed={view === id}
-              onClick={() => setView(id)}
+              onClick={() => {
+                if (id === 'papers') setPapersRequested(true);
+                if (view !== id) setPlayingId(null);
+                setView(id);
+              }}
             >
               <Icon size={13} strokeWidth={1.9} aria-hidden="true" />
               {t(labelKey)}
@@ -501,6 +548,35 @@ export default function NewsSurface() {
       </div>
 
       {view === 'headlines' && <section aria-label={t('wsNewsTabHeadlines')}>
+      {news.status === 'ready' && visibleItems.length > 0 && !query && activeSource === 'all' && (
+        <NewsTicker items={visibleItems} language={language} archived={archived} />
+      )}
+      <div className="nova-news-tools mt-4">
+        <label className="nova-news-search">
+          <Search size={17} aria-hidden="true" />
+          <input type="search" value={search} maxLength={120} aria-label={t('wsNewsSearch')}
+            placeholder={t('wsNewsSearch')} onChange={event => {
+              setPlayingId(null);
+              setSearch(event.target.value);
+            }} />
+        </label>
+        {sourceOptions.length > 1 && (
+          <select aria-label={t('wsNewsSourceFilter')} value={activeSource}
+            onChange={event => { setSourceFilter(event.target.value); setPlayingId(null); }}>
+            <option value="all">{t('wsNewsSourceAll')}</option>
+            {sourceOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        )}
+        <div className="nova-news-layout" role="group" aria-label={t('wsNewsTabHeadlines')}>
+          {[LayoutGrid, List].map((Icon, index) => {
+            const label = t(index ? 'wsNewsList' : 'wsNewsGrid');
+            return <button type="button" key={label} aria-pressed={compact === Boolean(index)}
+              aria-label={label} title={label} onClick={() => setCompact(Boolean(index))}>
+              <Icon size={17} aria-hidden="true" />
+            </button>;
+          })}
+        </div>
+      </div>
       <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label={t('wsNewsCategoryFilter')}>
         {TOPICS.map((entry) => (
           <button
@@ -508,28 +584,34 @@ export default function NewsSurface() {
             type="button"
             className={`nova-chip ${topic === entry.id ? 'nova-chip--active' : ''}`}
             aria-pressed={topic === entry.id}
-            onClick={() => setTopic(entry.id)}
+            onClick={() => { setTopic(entry.id); setSourceFilter('all'); }}
           >
             {t(entry.labelKey)}
           </button>
         ))}
-        {updated ? <span className="ml-auto font-mono text-[10px] uppercase tracking-[0.1em] text-ws-text-3">{updated}</span> : null}
+        {updated ? <span className="ml-auto text-xs text-ws-text-2">{updated}</span> : null}
         {news.cached ? <span className="nova-chip nova-chip--muted">{t('wsNewsCached')}</span> : null}
       </div>
 
-      <section aria-labelledby="nova-news-sources" className="nova-card mt-4 p-4">
-        <h2 id="nova-news-sources" className="text-[12.5px] font-medium text-ws-text">
-          {t('wsNewsSourcesTitle')}
-        </h2>
-        <p className="mt-1 text-[11.5px] leading-relaxed text-ws-text-3">{t('wsNewsSourcesBody')}</p>
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {news.sources.length > 0 ? (
-            news.sources.map((source) => <SourceChip key={source.id} source={source} />)
-          ) : (
-            <span className="nova-news-source nova-news-source--off">{t('wsNewsNoKey')}</span>
+      {news.status === 'ready' && news.items.length > 0 && (
+        <div className="nova-news-count mt-3">
+          <span role="status">{t('wsNewsSourceCount', { count: visibleItems.length })}</span>
+          {(query || activeSource !== 'all') && (
+            <button type="button" className="nova-btn nova-btn--ghost" onClick={clearFilters}>
+              <X size={14} aria-hidden="true" />{t('wsNewsReset')}
+            </button>
           )}
         </div>
-      </section>
+      )}
+      {news.status === 'ready' && news.sources.length > 0 && (
+        <details className="nova-news-sources">
+          <summary>{t('wsNewsSourcesTitle')} ({news.sources.length})</summary>
+          <p className="my-2 text-xs text-ws-text-3">{t('wsNewsSourcesBody')}</p>
+          <div className="flex flex-wrap gap-2">
+            {news.sources.map(source => <SourceChip key={source.id} source={source} archived={archived} />)}
+          </div>
+        </details>
+      )}
 
       {news.status === 'loading' ? (
         <p className="nova-card mt-4 flex items-center gap-2 p-5 text-[12.5px] text-ws-text-3" role="status">
@@ -565,33 +647,12 @@ export default function NewsSurface() {
         </div>
       ) : null}
 
-      {news.status === 'ready' && sourceOptions.length > 1 ? (
-        <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label={t('wsNewsSourceFilter')}>
-          <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-ws-text-3">{t('wsNewsSourceFilter')}</span>
-          <button
-            type="button"
-            className={`nova-chip ${activeSource === 'all' ? 'nova-chip--active' : ''}`}
-            aria-pressed={activeSource === 'all'}
-            onClick={() => setSourceFilter('all')}
-          >
-            {t('wsNewsSourceAll')}
-          </button>
-          {sourceOptions.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`nova-chip ${activeSource === id ? 'nova-chip--active' : ''}`}
-              aria-pressed={activeSource === id}
-              onClick={() => setSourceFilter(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      {news.status === 'ready' && news.items.length > 0 && !visibleItems.length && (
+        <p className="nova-card mt-4 p-5 text-sm">{t('wsNewsNoMatches')}</p>
+      )}
 
       {news.status === 'ready' && visibleItems.length > 0 ? (
-        <ul className="nova-news-grid mt-4 list-none p-0">
+        <ul className="nova-news-grid mt-4 list-none p-0" data-layout={compact ? 'list' : 'grid'}>
           {visibleItems.map((item) => {
             const prompt = fillTemplate(t('wsNewsAskPrompt'), {
               source: item.sourceLabel || item.sourceId,
@@ -601,10 +662,15 @@ export default function NewsSurface() {
             });
             return (
               <li key={item.id} className="nova-news-card">
-                <NewsCardMedia item={item} playLabel={t('wsNewsPlayVideo')} />
+                <NewsCardMedia item={item} playLabel={t('wsNewsPlayVideo')} playing={playingId === item.id}
+                  onPlay={() => setPlayingId(item.id)} />
                 <div className="nova-news-card__body">
                   <p className="nova-news-card__meta">
                     <span>{item.sourceLabel || item.sourceId}</span>
+                    {playingId === item.id && <button type="button" className="nova-stop-video"
+                      onClick={() => setPlayingId(null)} aria-label={t('wsNewsCloseVideo')}>
+                      <X size={16} aria-hidden="true" />
+                    </button>}
                     <span aria-hidden="true">·</span>
                     <time dateTime={item.publishedAt ?? undefined}>{formatDate(item.publishedAt, language)}</time>
                     {describeNewsVideo(item.videoUrl) ? <VideoFlag label={t('wsNewsVideoBadge')} /> : null}
@@ -633,7 +699,7 @@ export default function NewsSurface() {
 
       {view === 'videos' && <section id="nova-news-panel-videos" aria-label={t('wsNewsTabVideos')} className="mt-4">
         <Suspense fallback={<p className="nova-card flex items-center gap-2 p-5 text-[12.5px] text-ws-text-3" role="status"><Loader2 size={13} className="nova-spin" aria-hidden="true" />{t('wsNewsVideosLoading')}</p>}>
-          <NewsVideos attempt={attempt} onAsk={askNova} />
+          <NewsVideos attempt={videoAttempt} onAsk={askNova} />
         </Suspense>
       </section>}
 

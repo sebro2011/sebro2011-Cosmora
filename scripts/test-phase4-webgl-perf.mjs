@@ -234,7 +234,10 @@ test('ARStarMap reuses and closes a single AudioContext and rAF-coalesces device
   assert.match(starMap, /audioCtxRef\.current\.close\(\)/, 'ARStarMap must close AudioContext on unmount');
   assert.match(starMap, /requestAnimationFrame\(flushOrientation\)/, 'ARStarMap must coalesce orientation sensor updates via rAF');
   assert.match(starMap, /cancelAnimationFrame\(rafId\)/, 'ARStarMap must cancel pending sensor rAF on cleanup');
-  assert.match(starMap, /getTracks\(\)\.forEach\(track\s*=>\s*track\.stop\(\)\)/, 'ARStarMap must stop WebRTC camera tracks on cleanup');
+  const camera = stripComments(readFileSync('src/hooks/useCameraPreview.ts', 'utf8'));
+  assert.match(starMap, /useCameraPreview\(\)/);
+  assert.match(modelViewer, /useCameraPreview\(\)/);
+  assert.match(camera, /getTracks\(\)\.forEach\(track\s*=>\s*track\.stop\(\)\)/, 'ARStarMap must stop WebRTC camera tracks on cleanup');
 
   assert.match(modelViewer, /isMountedRef/, 'ArModelViewer must guard async retry against post-unmount state updates');
   assert.match(modelViewer, /import\('@google\/model-viewer'\)/, 'ArModelViewer must keep model-viewer lazily imported');

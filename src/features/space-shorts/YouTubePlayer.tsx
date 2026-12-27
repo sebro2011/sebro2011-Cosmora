@@ -64,6 +64,8 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
   const playerRef = useRef<YouTubePlayerInstance | null>(null);
 
   const [standard, setStandard] = useState(false);
+  const [rates, setRates] = useState<number[]>([]);
+  const [speed, setSpeed] = useState(1);
   const [status, setStatus] = useState<PlayerStatus>('loading');
   const [attempt, setAttempt] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -125,6 +127,8 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
     let instance: YouTubePlayerInstance | null = null;
     setStatus('loading');
     setPlaying(false);
+    setRates([]);
+    setSpeed(1);
     setCurrent(0);
     setDuration(0);
     setBuffered(0);
@@ -147,6 +151,17 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
       if (cancelled) return;
       release();
       setStandard(true);
+    };
+    // The API can decline a speed change. Only display a confirmed rate.
+    const syncSpeed = (player: YouTubePlayerInstance) => {
+      if (cancelled || !player?.setPlaybackRate) return;
+      try {
+        const values = player.getAvailablePlaybackRates?.();
+        const currentRate = player.getPlaybackRate?.();
+        if (!Array.isArray(values) || !currentRate || !values.includes(currentRate)) return;
+        setRates([...new Set(values.filter(value => Number.isFinite(value) && value > 0))]);
+        setSpeed(currentRate);
+      } catch { setRates([]); }
     };
     const syncCaptions = (player: YouTubePlayerInstance) => {
       if (cancelled || !player.setOption || !player.unloadModule) return;
@@ -212,13 +227,21 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
                 setMuted(event.target.isMuted());
               } catch { /* hardware volume only */ }
               syncCaptions(event.target);
+              syncSpeed(event.target);
+              const frame = event.target.getIframe?.();
+              if (frame) frame.title = video.title;
               setStatus('ready');
             },
-            onApiChange: (event: { target: YouTubePlayerInstance }) => syncCaptions(event.target),
+            onApiChange: (event: { target: YouTubePlayerInstance }) => {
+              syncCaptions(event.target);
+              syncSpeed(event.target);
+            },
+            onPlaybackRateChange: (event: { target: YouTubePlayerInstance }) => syncSpeed(event.target),
             onStateChange: (event: { data?: number }) => {
               if (cancelled) return;
               if (event.data === PLAYER_STATE.PLAYING) {
                 setPlaying(true);
+                if (playerRef.current) syncSpeed(playerRef.current);
                 poke();
               } else if (
                 event.data === PLAYER_STATE.PAUSED ||
@@ -243,13 +266,13 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
     void mount();
 
     return release;
-  }, [video.id, attempt, poke, standard]);
+  }, [video.id, video.title, attempt, poke, standard]);
 
   /* --------------------------------------------------------- time / state polling */
   useEffect(() => {
     if (standard || status !== 'ready') return;
     const id = window.setInterval(() => {
-      setIdleMs(Date.now() - lastActivity.current);
+      setIdleMs(Math.min(CHROME_IDLE_MS + 1, Date.now() - lastActivity.current));
       const player = playerRef.current;
       if (!player) return;
       try {
@@ -346,11 +369,17 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
     if (!player) return;
     try {
       if (next) player.mute();
-      else player.unMute();
+      else {
+        if (!hardwareVolume && volume === 0) {
+          player.setVolume(50);
+          setVolume(50);
+        }
+        player.unMute();
+      }
     } catch {
       /* ignore */
     }
-  }, [muted]);
+  }, [hardwareVolume, muted, volume]);
 
   /**
    * `null` turns captions off, a language code turns that track on. Only language
@@ -444,7 +473,8 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
     (event: React.KeyboardEvent<HTMLDivElement>) => {
       const target = event.target as HTMLElement | null;
       // Sliders own their arrow keys; text fields own everything.
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (target && (target.tagName === 'SELECT' || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
       if (event.key === 'Escape' && captionMenuOpen) {
         event.preventDefault();
         setCaptionMenuOpen(false);
@@ -527,7 +557,7 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
   const displayCurrent = scrubbing ?? current;
   const fraction = progressFraction(displayCurrent, duration);
   const remaining = formatRemaining(displayCurrent, duration);
-  const visible = chromeVisible({
+  const visible = captionMenuOpen || chromeVisible({
     playing,
     hoveringChrome: hoverChrome,
     focusWithin,
@@ -552,11 +582,19 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
       data-status={standard ? 'native' : status}
       data-chrome={visible ? 'shown' : 'hidden'}
       data-playing={playing ? 'true' : 'false'}
+      data-format={video.portraitVerified ? 'portrait' : 'landscape'}
       onPointerMove={poke}
-      onPointerDown={poke}
       onKeyDown={onKeyDown}
-      onFocusCapture={() => setFocusWithin(true)}
-      onBlurCapture={() => setFocusWithin(false)}
+      onFocusCapture={event => {
+        if (!(event.target as Element).classList.contains('cv-surface')) setFocusWithin(true);
+      }}
+      onBlurCapture={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setFocusWithin(false);
+          setCaptionMenuOpen(false);
+          poke();
+        }
+      }}
     >
       {standard ? (
         <div className="cv-native">
@@ -566,31 +604,37 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
             {onClose && <button type="button" onClick={onClose} aria-label={t('ssClosePlayer')}><X size={17}/></button>}
           </div>
           <iframe title={video.title}
-            src={'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(video.id) + '?autoplay=1&mute=1&playsinline=1&controls=1&rel=0'}
+            src={'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(video.id) + '?autoplay=1&mute=1&playsinline=1&controls=1&rel=0&start=' + Math.floor(current)}
             referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen />
         </div>
-      ) : <div className="cv-engine" ref={mountRef} aria-hidden="true" />}
+      ) : <div className="cv-engine" ref={mountRef} />}
 
-      {!standard && status === 'ready' ? (
-        <div
-          className="cv-surface"
-          aria-hidden="true"
-          onClick={() => {
-            // The first tap on a faded player only brings the chrome back, so nobody
-            // pauses the video by accident while looking for the controls.
-            if (!visible) {
-              poke();
-              return;
-            }
-            togglePlay();
-          }}
-        />
-      ) : null}
+      {!standard && status === 'ready' && !visible && (
+        <button className="cv-surface" type="button" onClick={() => {
+          poke();
+          rootRef.current?.focus({ preventScroll: true });
+        }}>
+          <span>{formatClock(displayCurrent)} / {formatClock(duration)}</span>
+          <span>{t('cvShowControls')}</span>
+        </button>
+      )}
 
       {!standard && <div className="cv-top" data-compact={status !== 'ready'} data-visible={visible ? 'true' : 'false'}>
         <p className="cv-title" title={video.title}>
           {video.title}
         </p>
+        {status === 'ready' && rates.length > 1 && (
+          <select className="cv-speed" aria-label={t('cvSpeed')} title={t('cvSpeed')}
+            value={speed} onChange={event => {
+              const value = Number(event.target.value);
+              if (!rates.includes(value)) return;
+              try { playerRef.current?.setPlaybackRate?.(value); }
+              catch { setRates([]); }
+              poke();
+            }}>
+            {rates.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+          </select>
+        )}
         {status === 'ready' && <button type="button" className="cv-glass cv-pill" onClick={() => setStandard(true)}
           title={t('cvNative')} aria-label={t('cvNative')}>YouTube</button>}
         {onClose ? (
@@ -632,7 +676,7 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
           <div
             className="cv-bottom"
             data-visible={visible ? 'true' : 'false'}
-            onPointerEnter={() => setHoverChrome(true)}
+            onPointerEnter={event => { if (event.pointerType === 'mouse') setHoverChrome(true); }}
             onPointerLeave={() => {
               setHoverChrome(false);
               poke();
@@ -712,14 +756,14 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
                 </button>
               </div>
 
-              <div className="cv-times">
+              <div className="cv-times" title={remaining}>
                 <span className="cv-time">{formatClock(displayCurrent)}</span>
                 <span className="cv-time-sep" aria-hidden="true">
                   /
                 </span>
-                <span className="cv-time cv-time-left" title={t('cvRemaining')}>
-                  <span className="cv-sr">{t('cvRemaining')} </span>
-                  {remaining}
+                <span className="cv-time cv-time-left">
+                  {duration ? formatClock(duration) : '–:––'}
+                  <span className="cv-sr"> {t('cvRemaining')} {remaining}</span>
                 </span>
               </div>
 

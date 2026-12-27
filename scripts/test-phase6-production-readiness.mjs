@@ -429,7 +429,14 @@ test('P6-6: client diagnostics snapshot redacts secrets and exposes only safe ru
 test('P6-7: PWA configuration enables cache cleanup, excludes private/health APIs, and guards first-visit reload', () => {
   const viteCfg = readFileSync('vite.config.ts', 'utf8');
   assert.match(viteCfg, /cleanupOutdatedCaches:\s*true/);
-  assert.match(viteCfg, /navigateFallbackDenylist:\s*\[\/\^\\\/api\\\/\/\]/);
+  const excluded = viteCfg.match(/navigateFallbackDenylist:\s*\[([^\]]+)\]/)?.[1] ?? '';
+  const patterns = excluded.split(',').map(entry => new RegExp(entry.trim().slice(1, -1)));
+  for (const path of ['/api/nova/config', '/explore/ar?model=iss', '/explore/3d/', '/explore/ar']) {
+    assert.ok(patterns.some(pattern => pattern.test(path)), path + ' needs its own response headers');
+  }
+  for (const path of ['/news', '/cosmovision', '/explore/earth', '/explore/archive']) {
+    assert.ok(!patterns.some(pattern => pattern.test(path)), path + ' still uses the offline shell');
+  }
 
   const networkOnlyBlock = /urlPattern:\s*\(\{ url \}\)\s*=>[\s\S]*?handler:\s*'NetworkOnly'/.exec(viteCfg);
   assert.ok(networkOnlyBlock, 'NetworkOnly block present');

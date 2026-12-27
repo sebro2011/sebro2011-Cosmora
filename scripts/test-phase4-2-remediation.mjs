@@ -359,6 +359,7 @@ function setupJsdomGlobals() {
   });
   const saved = {
     window: globalThis.window,
+    location: globalThis.location,
     document: globalThis.document,
     navigator: globalThis.navigator,
     HTMLElement: globalThis.HTMLElement,
@@ -371,6 +372,8 @@ function setupJsdomGlobals() {
   };
 
   Object.defineProperty(globalThis, 'window', { value: dom.window, configurable: true });
+  Object.defineProperty(globalThis, 'location', { value: dom.window.location, configurable: true });
+  dom.window.HTMLMediaElement.prototype.play = async () => {};
   Object.defineProperty(globalThis, 'document', { value: dom.window.document, configurable: true });
   Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
   Object.defineProperty(globalThis, 'HTMLElement', { value: dom.window.HTMLElement, configurable: true });
@@ -395,6 +398,90 @@ function setupJsdomGlobals() {
     },
   };
 }
+
+test('A restricted page enters AR with a fresh document and preserves the selected model', async () => {
+  const env = setupJsdomGlobals();
+  try {
+    const { navigate } = await import('../src/app/router.tsx');
+    const calls = [];
+    const location = {
+      pathname: '/news', search: '', hash: '',
+      assign: url => calls.push(['assign', url]),
+      replace: url => calls.push(['replace', url]),
+    };
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+      location, history: { pushState: (_, __, url) => calls.push(['pushState', url]) },
+      dispatchEvent() {},
+    } });
+    document.featurePolicy = { allowsFeature: feature => feature !== 'camera' };
+    navigate('/explore/ar?model=iss#ar-room');
+    navigate('/explore/3d', { replace: true });
+    navigate('/cosmovision');
+    document.featurePolicy = { allowsFeature: () => true };
+    navigate('/explore/ar?model=jwst');
+    assert.deepEqual(calls, [
+      ['assign', '/explore/ar?model=iss#ar-room'], ['replace', '/explore/3d'],
+      ['pushState', '/cosmovision'], ['pushState', '/explore/ar?model=jwst'],
+    ]);
+  } finally { env.restore(); }
+});
+
+test('Room viewer: failed native AR leaves an opt-in camera, cancels late grants and stops on page exit', async () => {
+  const env = setupJsdomGlobals();
+  const root = createRoot(document.getElementById('root'));
+  try {
+    const { ArModelViewer } = await import('../src/components/ArModelViewer.jsx');
+    let attempts = 0;
+    window.customElements.define('model-viewer', class extends HTMLElement {
+      get ar() { return this.enabled; }
+      set ar(value) {
+        this.enabled = value;
+        if (!value) this.dispatchEvent(new window.CustomEvent('ar-status', { detail: { status: 'failed' } }));
+      }
+      get loaded() { return true; }
+      get canActivateAR() { return true; }
+      async activateAR() { attempts++; throw new Error('No native AR'); }
+    });
+    const requests = [];
+    let stops = 0;
+    const stream = () => {
+      const track = { stop() { stops++; } };
+      return { getTracks: () => [track], getVideoTracks: () => [track] };
+    };
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+      getUserMedia: options => new Promise(resolve => requests.push({ options, resolve })),
+    } });
+    await act(async () => root.render(React.createElement(ArModelViewer)));
+    const launch = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Launch AR Camera'));
+    await act(async () => launch.click());
+    assert.equal(attempts, 1);
+    assert.match(document.body.textContent, /AR is unavailable/);
+    assert.equal(requests.length, 0);
+    const toggle = document.querySelector('[data-testid="room-camera-toggle"]');
+    const feed = document.querySelector('[data-testid="room-camera-feed"]');
+    await act(async () => toggle.click());
+    assert.equal(requests[0].options.audio, false);
+    assert.equal(requests[0].options.video.facingMode.ideal, 'environment');
+    await act(async () => toggle.click());
+    await act(async () => requests[0].resolve(stream()));
+    assert.equal(stops, 1);
+    assert.equal(feed.srcObject, null);
+    assert.doesNotMatch(document.body.textContent, /AR is unavailable/);
+    await act(async () => toggle.click());
+    const active = stream();
+    await act(async () => requests[1].resolve(active));
+    assert.equal(feed.srcObject, active);
+    assert.equal(feed.muted, true);
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+    await act(async () => { window.dispatchEvent(new window.Event('pagehide')); });
+    assert.equal(stops, 2);
+    assert.equal(feed.srcObject, null);
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  } finally {
+    await act(async () => root.unmount());
+    env.restore();
+  }
+});
 
 test('QA-5: ARStarMap defaults to sky_dome, requires explicit user activation, handles denial/unsupported safely, and cleans up tracks', async () => {
   const env = setupJsdomGlobals();

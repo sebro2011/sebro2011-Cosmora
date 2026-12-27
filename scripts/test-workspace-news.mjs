@@ -186,6 +186,40 @@ async function settle(act, ms = 30) {
   });
 }
 
+test('a saved feed stays labelled while search, source and list controls filter locally', async () => {
+  const dom = installDom();
+  let app;
+  try {
+    const calls = stubFetch({ news: { ...NEWS_BODY, snapshot: { fetchedAt: '2026-11-07T09:00:00Z' } } });
+    app = await mountNews();
+    assert.match(app.text(), /Saved feed from/);
+    assert.doesNotMatch(document.querySelector('.nova-news-source').textContent, /live/i);
+    const search = document.querySelector('.nova-news-search input');
+    const source = document.querySelector('.nova-news-tools select');
+    const titles = () => [...document.querySelectorAll('.nova-news-card__title')].map(a => a.textContent);
+    await app.act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(search, 'wEbB');
+      search.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    assert.deepEqual(titles(), [NEWS_BODY.items[0].title]);
+    await app.act(async () => {
+      source.value = 'guardian';
+      source.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.deepEqual(titles(), []);
+    await app.act(async () => document.querySelector('.nova-news-count button').click());
+    assert.equal(source.value, 'all');
+    assert.equal(search.value, '');
+    assert.equal(titles().length, 2);
+    await app.act(async () => document.querySelector('.nova-news-layout button:last-child').click());
+    assert.equal(document.querySelector('.nova-news-grid').dataset.layout, 'list');
+    assert.equal(calls.length, 1);
+  } finally {
+    await app?.unmount();
+    dom.window.close();
+  }
+});
+
 test('configured sources render as live, keyless ones say so and are never called', async () => {
   const dom = installDom();
   try {
@@ -202,10 +236,11 @@ test('configured sources render as live, keyless ones say so and are never calle
     assert.ok(text.some((entry) => /Spaceflight News/.test(entry) && /live/.test(entry)));
     assert.equal(calls.filter((url) => url.includes('gnews')).length, 0, 'a keyless provider is never called');
 
-    // Only the two routes the surface owns are fetched.
-    assert.equal(calls.length, 2);
-    assert.ok(calls.some((url) => url.startsWith('/api/news?topic=all')));
-    assert.ok(calls.some((url) => url.startsWith('/api/news/papers')));
+    // Headlines should not depend on a second request to arXiv.
+    assert.deepEqual(calls, ['/api/news?topic=all&limit=30']);
+    const research = [...document.querySelectorAll('button')].find(button => /Research papers/.test(button.textContent));
+    await app.act(async () => research.click());
+    assert.deepEqual(calls, ['/api/news?topic=all&limit=30', '/api/news/papers?limit=6']);
     await app.unmount();
   } finally {
     dom.window.close();
@@ -620,7 +655,7 @@ test('arXiv papers render in their own collection with authors and an Ask NOVA p
 test('the news copy exists in Sinhala and Tamil too', async () => {
   const { workspaceCopy } = await import('../src/i18n/workspaceCopy.ts');
   for (const lang of ['si', 'ta']) {
-    for (const key of ['wsMenuNews', 'wsNewsTitle', 'wsNewsEmptyBody', 'wsNewsAskPrompt', 'wsNewsPaperPrompt', 'wsNewsTickerEyebrow', 'wsNewsTickerLatest', 'wsNewsTickerPause', 'wsNewsTickerPlay', 'wsNewsTickerPrevious', 'wsNewsTickerNext', 'wsNewsTickerPosition', 'wsNewsCollections', 'wsNewsTabHeadlines', 'wsNewsTabNasa', 'wsNewsNasaLoading', 'wsNewsTabArchive', 'wsNewsTabPapers', 'wsNewsTabEvents', 'wsNewsTabVideos', 'wsNewsVideosTitle', 'wsNewsVideosSubtitle', 'wsNewsVideosLoading', 'wsNewsVideosError', 'wsNewsVideosEmpty', 'wsNewsVideosCurated', 'wsNewsVideosOpen', 'wsNewsVideoBadge', 'wsNewsVideoAgency', 'wsNewsPlayVideo', 'wsNewsVideoPrompt', 'wsAreaNewsDesc']) {
+    for (const key of ['wsMenuNews', 'wsNewsTitle', 'wsNewsSearch', 'wsNewsList', 'wsNewsGrid', 'wsNewsNoMatches', 'wsNewsReset', 'wsNewsSnapshot', 'wsNewsCloseVideo', 'wsNewsSaved', 'wsNewsVideoUnavailable', 'wsNewsEmptyBody', 'wsNewsAskPrompt', 'wsNewsPaperPrompt', 'wsNewsTickerEyebrow', 'wsNewsTickerLatest', 'wsNewsTickerPause', 'wsNewsTickerPlay', 'wsNewsTickerPrevious', 'wsNewsTickerNext', 'wsNewsTickerPosition', 'wsNewsCollections', 'wsNewsTabHeadlines', 'wsNewsTabNasa', 'wsNewsNasaLoading', 'wsNewsTabArchive', 'wsNewsTabPapers', 'wsNewsTabEvents', 'wsNewsTabVideos', 'wsNewsVideosTitle', 'wsNewsVideosSubtitle', 'wsNewsVideosLoading', 'wsNewsVideosError', 'wsNewsVideosEmpty', 'wsNewsVideosCurated', 'wsNewsVideosOpen', 'wsNewsVideoBadge', 'wsNewsVideoAgency', 'wsNewsPlayVideo', 'wsNewsVideoPrompt', 'wsAreaNewsDesc']) {
       assert.ok(workspaceCopy[lang][key] && workspaceCopy[lang][key].trim(), `${lang}.${key}`);
       assert.notEqual(workspaceCopy[lang][key], workspaceCopy.en[key], `${lang}.${key} is translated`);
     }

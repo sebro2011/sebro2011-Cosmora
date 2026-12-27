@@ -235,6 +235,18 @@ export function navigate(to: string, options: NavigateOptions = {}): void {
   const current = normalisePath(window.location.pathname);
   const currentHash = window.location.hash;
   const currentUrl = `${current}${window.location.search}${currentHash}`;
+  // pushState cannot replace a restrictive Permissions-Policy inherited
+  // from e.g. /news. Only entering a camera-capable lab needs a fresh document.
+  if (nextPath === '/explore/3d' || nextPath === '/explore/ar') {
+    const policy = (document as Document & {
+      featurePolicy?: { allowsFeature: (feature: string) => boolean };
+    }).featurePolicy;
+    if (policy?.allowsFeature('camera') === false) {
+      if (options.replace) window.location.replace(next);
+      else window.location.assign(next);
+      return;
+    }
+  }
   if (next === currentUrl) {
     // Same destination: still notify listeners so panels can reset (e.g. a
     // second press of the active nav item should not stack history entries).

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowDown, ArrowRight, ArrowUp, BadgeCheck, ChevronLeft, ChevronRight, Clapperboard,
-  ExternalLink, Film, Globe2, Info, Play, Search, Users, X
+  ExternalLink, Film, Globe2, Info, Play, RectangleHorizontal, Search, SkipBack, SkipForward, Users, X
 } from 'lucide-react';
 import ScienceReels from './ScienceReels';
 import YouTubePlayer from './YouTubePlayer';
@@ -298,6 +298,12 @@ export default function SpaceShortsPage() {
   const [error, setError] = useState(''); const [moreError, setMoreError] = useState('');
   const [retry, setRetry] = useState(0); const [index, setIndex] = useState(0);
   const [shortPlayerOpen, setShortPlayerOpen] = useState(false);
+  const [theater, setTheater] = useState(false);
+  const lastCard = useRef<HTMLElement | null>(null);
+  const closeGallery = () => {
+    setSelected(null);
+    lastCard.current?.focus();
+  };
   const [selected, setSelected] = useState<SpaceVideo | null>(null);
   const [reportVideo, setReportVideo] = useState<SpaceVideo | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -351,6 +357,7 @@ export default function SpaceShortsPage() {
   useEffect(() => {
     if (!selected || !galleryPlayer.current) return;
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    galleryPlayer.current.focus({ preventScroll: true });
     galleryPlayer.current.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
   }, [selected]);
 
@@ -383,7 +390,8 @@ export default function SpaceShortsPage() {
   // Other tabs keep the server's order (Community has its own newest/oldest choice).
   const items = tab === 'all' ? newestFirst(data?.items || []) : data?.items || [];
   const heading = tab === 'shorts' ? 'ssFeedCaption' : tab === 'nasa' ? 'sfNasaHeading' : tab === 'community' ? 'sfCommunityHeading' : 'ssBrowseCaption';
-  const related = selected ? items.filter((item) => item.id !== selected.id).slice(0, 3) : [];
+  const selectedIndex = items.findIndex(item => item.id === selected?.id);
+  const related = selected ? [...items.slice(selectedIndex + 1), ...items.slice(0, selectedIndex)].slice(0, 3) : [];
   const scrollToShort = () => {
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     window.requestAnimationFrame(() => shortPanel.current?.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' }));
@@ -429,10 +437,25 @@ export default function SpaceShortsPage() {
         {!loading && error && <div className="ss-empty" role="alert"><Info size={24} aria-hidden="true" /><p>{error === 'rate-limit' ? t('ssRateError') : error === 'network' ? t('ssTimeout') : tab === 'community' ? (community.configuration === 'disabled' ? t('sfCommunityUnavailable') : t('sfCommunityFeedUnavailable')) : t('ssError')}</p><button className="ss-secondary-action" type="button" onClick={() => setRetry((value) => value + 1)}>{t('ssRetry')}</button></div>}
         {!loading && !error && data && !items.length && <div className="ss-empty" role="status"><Search size={24} aria-hidden="true" /><h3>{t(tab === 'community' ? 'sfCommunityEmpty' : 'ssEmpty')}</h3><p>{t(tab === 'community' ? 'sfCommunityEmptyBody' : 'ssEmptyBody')}</p></div>}
         {!loading && !error && tab === 'shorts' && items.length > 0 && <div ref={shortPanel}><ShortsFeed items={items} index={index} setIndex={setIndex} playerOpen={shortPlayerOpen} setPlayerOpen={setShortPlayerOpen} /></div>}
-        {!loading && !error && tab !== 'shorts' && selected && <div className="ss-gallery-player" ref={galleryPlayer}>
-          {/* One close affordance per surface: this player card already closes from the
-              heading button directly above the frame, so the frame itself carries none. */}
-          <div className="ss-gallery-player-heading"><span><span className="ss-status-dot" /> {t('ssSelectedVideo')}</span><button type="button" onClick={() => setSelected(null)} aria-label={t('ssClosePlayer')}><X size={18} aria-hidden="true" /></button></div>
+        {!loading && !error && tab !== 'shorts' && selected && <div className="ss-gallery-player" ref={galleryPlayer}
+          tabIndex={-1} role="region" aria-label={selected.title} data-theater={theater && !selected.portraitVerified}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.defaultPrevented && !document.fullscreenElement) closeGallery();
+          }}>
+          <div className="ss-gallery-player-heading">
+            <span><span className="ss-status-dot" />CosmoVision</span>
+            <div className="ss-transport">
+              <button type="button" disabled={selectedIndex <= 0} onClick={() => setSelected(items[selectedIndex - 1])}
+                aria-label={t('ssPrevious')} title={t('ssPrevious')}><SkipBack size={16} /></button>
+              <span aria-live="polite">{t('ssPagePosition', { current: selectedIndex + 1, total: items.length })}</span>
+              <button type="button" disabled={selectedIndex + 1 >= items.length} onClick={() => setSelected(items[selectedIndex + 1])}
+                aria-label={t('ssNext')} title={t('ssNext')}><SkipForward size={16} /></button>
+              {!selected.portraitVerified && <button type="button" className="ss-theater-toggle" aria-pressed={theater}
+                onClick={() => setTheater(value => !value)} title={t(theater ? 'cvExitTheater' : 'cvTheater')}
+                aria-label={t('cvTheater')}><RectangleHorizontal size={19} /></button>}
+              <button type="button" onClick={closeGallery} aria-label={t('ssClosePlayer')}><X size={19} /></button>
+            </div>
+          </div>
           <div className="ss-gallery-player-content">
             <div className={selected.portraitVerified ? 'ss-portrait-frame' : 'ss-landscape-frame'}><YouTubePlayer key={selected.id} video={selected} /></div>
             <div className="ss-gallery-player-copy"><h3>{selected.title}</h3><Channel video={selected} /><p>{selected.description}</p><div className="ss-story-links"><WatchLink video={selected} /><SourceLink video={selected} />{selected.communityId && <ReportButton onClick={() => setReportVideo(selected)} />}</div><p className="ss-player-instructions">{t(selected.communityId ? 'sfReviewNote' : 'ssPlayerHelp')}</p>
@@ -440,7 +463,7 @@ export default function SpaceShortsPage() {
             </div>
           </div>
         </div>}
-        {!loading && !error && items.length > 0 && <div className={`ss-video-grid ${tab === 'shorts' ? 'ss-shorts-grid' : ''}`}>{items.map((video, itemIndex) => <VideoCard key={video.id} video={video} onSelect={() => { if (tab === 'shorts') { setIndex(itemIndex); setShortPlayerOpen(true); scrollToShort(); } else setSelected(video); }} />)}</div>}
+        {!loading && !error && items.length > 0 && <div className={`ss-video-grid ${tab === 'shorts' ? 'ss-shorts-grid' : ''}`}>{items.map((video, itemIndex) => <VideoCard key={video.id} video={video} onSelect={() => { if (tab === 'shorts') { setIndex(itemIndex); setShortPlayerOpen(true); scrollToShort(); } else { lastCard.current = document.activeElement as HTMLElement | null; setSelected(video); } }} />)}</div>}
         {moreError && <p className="ss-more-error" role="alert">{moreError === 'rate-limit' ? t('ssRateError') : t('ssMoreError')}</p>}
         {!loading && !error && data && <div className="ss-results-footer"><span>{t('ssShowing', { count: items.length })}</span>{data.nextPageToken && <button type="button" className="ss-secondary-action" disabled={loadingMore} onClick={loadMore}>{loadingMore ? t('ssLoadingMore') : t('ssLoadMore')} <ChevronRight size={15} aria-hidden="true" /></button>}</div>}
         {data && <div className="ss-disclaimers">

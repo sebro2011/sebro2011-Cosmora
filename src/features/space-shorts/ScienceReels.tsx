@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, ExternalLink, Film, Pause, Play, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Film, Pause, Play, Repeat, RotateCcw } from 'lucide-react';
 import type { SpaceVideoCategory } from './types';
 import './scienceReels.css';
 
@@ -34,6 +34,8 @@ export default function ScienceReels({ category, query }: {
   const lang = i18n.language === 'si' ? 1 : i18n.language === 'ta' ? 2 : 0;
   const [chosen, setChosen] = useState(() => new URLSearchParams(location.search).get('clip'));
   const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [repeat, setRepeat] = useState(false);
   const [failed, setFailed] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const swipe = useRef<[number, number] | null>(null);
@@ -77,7 +79,7 @@ export default function ScienceReels({ category, query }: {
   };
   const hasMore = playlist.length > 1;
   return <section className="reel" aria-label={t('ssShorts')} onKeyDown={e => {
-    if (e.target === video.current || !hasMore) return;
+    if (e.target === video.current || e.target instanceof HTMLSelectElement || !hasMore) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault();
       choose(index + (e.key === 'ArrowRight' ? 1 : -1));
@@ -98,6 +100,7 @@ export default function ScienceReels({ category, query }: {
       }}>
       <video ref={video} src={'/shorts/' + clip.id + '.mp4'} poster={'/shorts/' + clip.id + '.webp'}
         aria-label={clip.title[lang]} aria-describedby="reel-description" muted playsInline preload="none" controls
+        loop={repeat} onLoadedMetadata={event => { event.currentTarget.playbackRate = speed; }}
         onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)}
         onError={() => { setPlaying(false); setFailed(true); }} onEnded={() => {
           setPlaying(false);
@@ -114,8 +117,18 @@ export default function ScienceReels({ category, query }: {
       {failed && <p role="alert">{t('ssPlayerError')}</p>}
       <div className="reel-controls">
         {hasMore && <button type="button" aria-label={t('ssPrevious')} onClick={() => choose(index-1)}><ChevronLeft/></button>}
-        <button type="button" onClick={toggle}>{playing ? <Pause size={16}/> : <Play size={16} fill="currentColor"/>}{t(playing ? 'cvPause' : failed ? 'ssRetry' : 'cvPlay')}</button>
+        <button type="button" className="reel-toggle" onClick={toggle}>{playing ? <Pause size={16}/> : <Play size={16} fill="currentColor"/>}{t(playing ? 'cvPause' : failed ? 'ssRetry' : 'cvPlay')}</button>
         {hasMore && <button type="button" aria-label={t('ssNext')} onClick={() => choose(index+1)}><ChevronRight/></button>}
+        <button type="button" aria-label={t('cvRepeat')} title={t('cvRepeat')} aria-pressed={repeat}
+          onClick={() => setRepeat(value => !value)}><Repeat size={17} /></button>
+        <select className="cv-speed" aria-label={t('cvSpeed')} title={t('cvSpeed')} value={speed}
+          onChange={event => {
+            const next = Number(event.target.value);
+            if (video.current) video.current.playbackRate = next;
+            setSpeed(next);
+          }}>
+          {[0.5, 0.75, 1, 1.25, 1.5, 2].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+        </select>
       </div>
       {hasMore && <div className="reel-list">{playlist.map((c,i) =>
         <button key={c.id} type="button" title={c.title[lang]} aria-label={c.title[lang]} aria-pressed={i===index} onClick={()=>choose(i)}>

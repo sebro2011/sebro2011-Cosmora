@@ -90,7 +90,9 @@ export default defineConfig(({ mode }) => {
           // to the API: otherwise opening /api/nova/config in a tab (or curling
           // it from a browser session) returns index.html instead of JSON, which
           // is exactly how a healthy endpoint looks broken.
-          navigateFallbackDenylist: [/^\/api\//],
+          // Cached index.html carries camera=(). AR needs the actual
+          // document's Permissions-Policy, including visits from QR links.
+          navigateFallbackDenylist: [/^\/api\//, /^\/explore\/(?:3d|ar)\/?(?:\?|$)/],
           // Exclude legacy `.woff` (superseded by `.woff2` on all evergreen browsers)
           // so mobile install does not download duplicate webfonts.
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
@@ -213,6 +215,18 @@ export default defineConfig(({ mode }) => {
                 url.pathname.startsWith('/api/observatory/') ||
                 url.pathname.startsWith('/api/youtube/'),
               handler: 'NetworkOnly'
+            },
+            {
+              // Cache only the public viewer document with its own response headers.
+              urlPattern: ({ url, request }) =>
+                request.mode === 'navigate' && url.origin === self.location.origin &&
+                /^\/explore\/(?:3d|ar)\/?$/.test(url.pathname),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'cosmora-ar-pages',
+                cacheableResponse: { statuses: [200] },
+                expiration: { maxEntries: 8, maxAgeSeconds: 24 * 60 * 60 }
+              }
             },
             {
               // Hashed on-demand JS/CSS chunks excluded from install-time precache

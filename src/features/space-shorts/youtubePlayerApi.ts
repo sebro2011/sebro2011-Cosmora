@@ -29,6 +29,9 @@ export interface YouTubePlayerInstance {
   getDuration: () => number;
   getVideoLoadedFraction: () => number;
   getPlayerState: () => number;
+  getAvailablePlaybackRates?: () => number[];
+  getPlaybackRate?: () => number;
+  setPlaybackRate?: (rate: number) => void;
   setVolume: (volume: number) => void;
   getVolume: () => number;
   mute: () => void;
