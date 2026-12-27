@@ -78,6 +78,14 @@ app.use((req, res, next) => {
   next();
 });
 
+// Speculation Rules must be served with their dedicated MIME type. The header
+// is set before Express static or Vite serves public/speculation-rules.json;
+// both static servers preserve an explicitly assigned Content-Type.
+app.get('/speculation-rules.json', (_req, res, next) => {
+  res.setHeader('Content-Type', 'application/speculationrules+json');
+  next();
+});
+
 // Read grants follow server/cors.ts. Untrusted browser writes are denied below.
 // CORS_ORIGINS is a comma-separated list of allowed origins (no trailing slashes).
 const isDev = process.env.NODE_ENV !== 'production';

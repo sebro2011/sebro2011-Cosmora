@@ -245,6 +245,30 @@
 }
 .cosmora-voice__button:disabled { cursor: default; color: var(--color-ink-4); }
 .cosmora-voice__button:hover:enabled { border-color: #b7e8ff; }
+.cosmora-voice__actions { align-items: center; }
+.cosmora-voice__help-button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: var(--color-ink-2);
+  background: var(--lg-control-fill);
+  border: 1px solid var(--lg-border);
+  border-radius: 12px;
+  box-shadow: var(--lg-shadow-sm);
+  cursor: pointer;
+}
+.cosmora-voice__help-button:hover,
+.cosmora-voice__help-button:focus-visible {
+  color: var(--color-ink);
+  border-color: var(--color-atmo);
+}
+.cosmora-voice__panel {
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform-origin: bottom right;
+}
 .cosmora-voice__button[aria-pressed="true"] {
   background: var(--lg-sheen), #ac2548;
   border-color: #ffafbd;
@@ -257,6 +281,9 @@
     right: var(--dock-edge);
     max-width: calc(100vw - 2 * var(--dock-edge));
   }
+  /* The dock reserves space for the microphone only. Stack the help control
+     above it so the added fallback button cannot extend into the dock. */
+  .cosmora-voice__actions { flex-direction: column; }
   .cosmora-mobile-scrim {
     position: absolute;
     inset: 0;

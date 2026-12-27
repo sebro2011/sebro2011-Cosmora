@@ -23202,6 +23202,9 @@ function securityHeaders({ isSecure: isSecure2, pathname }) {
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
     "Permissions-Policy": buildPermissionsPolicy(pathname),
+    // External rules avoid inline scripts and therefore keep the strict CSP.
+    // Browsers only apply this header to HTML document responses.
+    "Speculation-Rules": '"/speculation-rules.json"',
     "Content-Security-Policy": buildCsp({ isSecure: isSecure2 })
   };
   if (isSecure2) {
@@ -23648,6 +23651,10 @@ app.use((req, res, next) => {
     res.header(name, value);
   }
   res.header("Permissions-Policy", buildPermissionsPolicy(req.path));
+  next();
+});
+app.get("/speculation-rules.json", (_req, res, next) => {
+  res.setHeader("Content-Type", "application/speculationrules+json");
   next();
 });
 var isDev = process.env.NODE_ENV !== "production";

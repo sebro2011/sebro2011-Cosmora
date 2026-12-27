@@ -188,9 +188,16 @@ export default function ExploreApp({ tab, onSelectTab, onExitToWorkspace, onOpen
     return undefined;
   }, [activeTab, reducedMotion]);
 
-  /* Voice navigation dispatcher (kept from the original build). */
-  const handleVoiceNavigate = (target: string) => {
+  /* Voice navigation dispatcher. Callbacks are stable so speech recognition
+     is not torn down whenever ExploreApp re-renders. */
+  const handleVoiceNavigate = useCallback((target: string) => {
     const map: Record<string, TabKey> = {
+      home: 'home',
+      labs: 'labs',
+      community: 'community',
+      'space-shorts': 'space-shorts',
+      '3d': '3d',
+      missions: 'missions',
       mars: 'missions',
       sun: 'missions',
       iss: 'iss',
@@ -206,16 +213,16 @@ export default function ExploreApp({ tab, onSelectTab, onExitToWorkspace, onOpen
       launch: 'launch',
       rocket: 'launch',
       simulator: 'launch',
-      home: 'home'
+      saved: 'saved'
     };
     if (target === 'mars') setTargetMissionId('perseverance');
     const next = map[target];
     if (next) handleTabSwitch(next);
-  };
+  }, [handleTabSwitch]);
 
-  const handleVoiceCameraAction = (action: string) => {
+  const handleVoiceCameraAction = useCallback((action: string) => {
     window.dispatchEvent(new CustomEvent('nasa-camera-action', { detail: { action } }));
-  };
+  }, []);
 
   /* Horizontal touch-swipe navigation between primary destinations. */
   useEffect(() => {
@@ -645,6 +652,7 @@ export default function ExploreApp({ tab, onSelectTab, onExitToWorkspace, onOpen
       <FloatingVoiceControl
         onNavigate={handleVoiceNavigate}
         onCameraAction={handleVoiceCameraAction}
+        onOpenChat={onOpenChat}
         lang={lang === 'si' ? 'si-LK' : lang === 'ta' ? 'ta-IN' : 'en-US'}
       />
       <ExportHtmlModal isOpen={isExportModalOpen} onClose={() => setIsExportModalOpen(false)} lang={lang} />
