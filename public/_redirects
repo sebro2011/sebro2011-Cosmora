@@ -1,0 +1,7 @@
+# Netlify static previews need the SPA entry point on direct visits and QR scans.
+# Match only these app pages so missing API requests never return HTML.
+/explore/3d    /index.html    200
+/explore/ar    /index.html    200
+/cosmovision   /index.html    200
+/space-shorts  /index.html    200
+/news          /index.html    200
