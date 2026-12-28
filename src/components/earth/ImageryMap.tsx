@@ -448,10 +448,13 @@ export default function ImageryMap({
           style={mode === 'swipe' ? { clipPath: `inset(0 0 0 ${divider}%)` } : undefined}
         />
 
-        {/* Primary map */}
+        {/* Primary map: role="application" means the region owns the keyboard
+            (arrows pan, +/- zoom), which is exactly why it takes a tab stop. */}
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- map application keyboard model */}
         <div
           ref={primaryRef}
           role="application"
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard-operable map region
           tabIndex={0}
           aria-label={`${labels.primary}. ${layer.title}, ${date || 'unavailable'}`}
           onKeyDown={onMapKeyDown}

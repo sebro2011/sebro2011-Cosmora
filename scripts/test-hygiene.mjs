@@ -71,6 +71,35 @@ test('CI installs from the lockfile it shares with the docs', () => {
   assert.match(workflow, /npm ci/, 'CI must use the committed npm lockfile');
   assert.doesNotMatch(workflow, /\bbun (install|i)\b/, 'CI must not use the removed bun workflow');
   assert.ok(existsSync('package-lock.json'));
+
+  /**
+   * `npm ci` failed in CI (8 s, at the install step) because typescript-eslint@8
+   * peer-requires `typescript >=4.8.4 <6.1.0` while this repository runs
+   * typescript 7. The local workaround was an install flag; CI has none, so the
+   * fix is checked in. These assertions keep the three halves together, because
+   * dropping one of them turns either the install or the linter red:
+   *   1. `.npmrc` allows the legacy peer resolution;
+   *   2. `typescript-compat` (typescript 6 under an alias) is installed;
+   *   3. `eslint.config.mjs` hands that compiler to typescript-eslint.
+   * When typescript-eslint supports TS 7, all three go away together.
+   */
+  const npmrc = readFileSync('.npmrc', 'utf8');
+  assert.match(npmrc, /^legacy-peer-deps=true$/m, '.npmrc must allow the peer resolution CI cannot pass any other way');
+  assert.match(npmrc, /typescript-eslint/, 'the flag must say why it exists');
+  assert.ok(pkg.devDependencies?.['typescript-compat'], 'typescript-compat must stay installed while the shim exists');
+  assert.match(
+    readFileSync('eslint.config.mjs', 'utf8'),
+    /typescript-compat/,
+    'eslint.config.mjs must keep loading the TS 6 compiler for typescript-eslint',
+  );
+
+  // The failure this guards against is silent: `npm ci` is the first CI step, so
+  // a broken lock stops the workflow before a single test can explain itself.
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+  assert.ok(
+    lock.packages?.['node_modules/typescript-compat'],
+    'package-lock.json must resolve the typescript-compat alias npm ci installs',
+  );
 });
 
 test('the repository root holds no stray reports', () => {
@@ -84,4 +113,61 @@ test('the repository root holds no stray reports', () => {
     assert.ok(existsSync(relocated), `${relocated} is missing`);
     assert.match(readFileSync(relocated, 'utf8').slice(0, 400), /Moved\./, 'a moved report must say so');
   }
+});
+
+/* ------------------------------------------------- tests that actually run */
+
+test('every scripts/test-*.mjs is reachable from an npm script', () => {
+  // The audit found 20 test files that no script referenced: two of them had
+  // already rotted (a translated aria-label selector, a static import of a
+  // package that is not a dependency), and none of them ran in CI. A file named
+  // `test-*` that nothing runs is worse than no file: it looks like coverage.
+  const scripts = Object.entries(pkg.scripts ?? {})
+    .map(([, command]) => command)
+    .join('\n');
+  const orphans = readdirSync('scripts')
+    .filter((name) => /^test-.*\.mjs$/.test(name))
+    .filter((name) => !scripts.includes(`scripts/${name}`));
+  assert.deepEqual(orphans, [], `these test files are run by nothing: ${orphans.join(', ')}`);
+});
+
+test('every file an npm script references exists', () => {
+  const missing = [];
+  for (const [name, command] of Object.entries(pkg.scripts ?? {})) {
+    for (const match of command.matchAll(/(?:scripts|server|src)\/[\w./-]+\.(?:mjs|js|ts|tsx)/g)) {
+      if (!existsSync(match[0])) missing.push(`${name}: ${match[0]}`);
+    }
+  }
+  assert.deepEqual(missing, [], `npm scripts point at files that do not exist: ${missing.join(', ')}`);
+});
+
+test('the full test chain reaches every suite, directly or through another script', () => {
+  // Composite scripts (`test:workspace` → `test:life` → …) mean a flat grep would
+  // either miss suites or demand duplicates. Resolve the graph from `npm test`.
+  const scripts = pkg.scripts ?? {};
+  const manual = new Set([
+    // Deliberate manual runs: they need a built server, a browser, or a live
+    // analysis report. Documented in docs/TEST_RESULTS.md.
+    'test:v4:browser',
+    'test:e2e',
+    'test:earth-smoke',
+    'test:stats-calibration',
+    'smoke:space-ui',
+    // Needs a Python 3.11 environment with COSMORA_AI_v3/requirements.txt.
+    // CI runs it as its own job (`.github/workflows/verify.yml`); the numbers it
+    // produces are quoted in docs/TEST_RESULTS.md and checked by
+    // scripts/test-test-results.mjs.
+    'test:python',
+  ]);
+  const reached = new Set();
+  const visit = (name) => {
+    if (reached.has(name) || !scripts[name]) return;
+    reached.add(name);
+    for (const match of scripts[name].matchAll(/npm run ([\w:.-]+)/g)) visit(match[1]);
+  };
+  visit('test');
+
+  const suites = Object.keys(scripts).filter((name) => /^test:/.test(name) && name !== 'test');
+  const unreached = suites.filter((name) => !manual.has(name) && !reached.has(name));
+  assert.deepEqual(unreached, [], `suites exist but npm test never reaches them: ${unreached.join(', ')}`);
 });

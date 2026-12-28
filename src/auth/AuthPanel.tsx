@@ -42,6 +42,7 @@ const ERROR_KEYS: Record<AuthErrorCode, string> = {
   'invalid-email': 'wsAuthErrInvalidEmail',
   'same-password': 'wsAuthErrPasswordMismatch',
   'session-missing': 'wsAuthErrSession',
+  'no-email-delivery': 'wsAuthErrNoEmailDelivery',
   network: 'wsAuthErrNetwork',
   unknown: 'wsAuthErrUnknown',
 };

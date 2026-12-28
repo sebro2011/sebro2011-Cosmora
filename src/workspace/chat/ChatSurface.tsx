@@ -74,6 +74,7 @@ import {
 import { useConversations, useThread } from './useChatData';
 import { citedSources, withCitationReferences, withUncitedNasaResults } from './citations';
 import { isChatLocalOnly } from './chatStorage';
+import { isDeviceClient } from '../../data/supabaseClient';
 import { readRecords } from '../modules/records';
 import { cloudChunksToEvidence, mergeEvidence, retrieveDeviceLibrary } from './retrieval';
 import { takePrompt, takeSavedSources, takeThinking } from './pendingPrompt';
@@ -210,8 +211,8 @@ export default function ChatSurface() {
     [outbox, syncNow, userId],
   );
 
-  const conversations = useConversations(client, userId, repositoryWrites);
-  const thread = useThread(client, userId, conversationId, repositoryWrites);
+  const conversations = useConversations(client, userId, repositoryWrites, deviceOnly);
+  const thread = useThread(client, userId, conversationId, repositoryWrites, deviceOnly);
 
   // Two modes share one NOVA assistant: the conversational astronomy chat and
   // the evidence-based investigation workspace. Neither replaces the other.
@@ -409,7 +410,10 @@ export default function ChatSurface() {
         } catch {
           // The API rejects a missing session; never substitute a client-supplied user id.
         }
-        const onDevice = deviceOnly || accessToken?.startsWith('local-access-');
+        // Device mode (and any local-shim token) answers from the on-device
+        // engine. In cloud mode the access token is a Supabase JWT, and the
+        // server verifies it — which is the only way the provider path runs.
+        const onDevice = deviceOnly || isDeviceClient(client) || accessToken?.startsWith('local-access-');
         if (onDevice) await ensureLocale(guideLanguage(query, locale));
         const result = onDevice
           ? deviceScienceReply(history, locale, (key, lng) => i18n.t(key, { lng }), savedEvidence)
@@ -566,7 +570,7 @@ export default function ChatSurface() {
       setNasaQuery('');
       await requestReply(history, targetId, level, text, useSavedSources, nasaQuery.trim());
     },
-    [draft, sending, thinking, unavailable, conversationId, conversations, thread, requestReply, includeSavedSources, nasaQuery, useLiveResearch],
+    [draft, sending, thinking, unavailable, conversationId, conversations, thread, requestReply, includeSavedSources, nasaQuery],
   );
 
   /**
@@ -593,7 +597,7 @@ export default function ChatSurface() {
     const nasaTerms = nasaQuery.trim();
     setNasaQuery('');
     await requestReply(history, conversationId, thinking, lastUser.content, includeSavedSources, nasaTerms);
-  }, [sending, conversationId, thread, requestReply, thinking, includeSavedSources, nasaQuery, useLiveResearch]);
+  }, [sending, conversationId, thread, requestReply, thinking, includeSavedSources, nasaQuery]);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -860,6 +864,9 @@ export default function ChatSurface() {
                         }}
                       >
                         <input
+                          // Focus is the point of this field: it only appears
+                          // after the person chose "rename".
+                          // eslint-disable-next-line jsx-a11y/no-autofocus -- the field exists only to be typed into
                           autoFocus
                           value={renameDraft}
                           onChange={(event) => setRenameDraft(event.target.value)}

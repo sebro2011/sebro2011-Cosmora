@@ -24,7 +24,16 @@ export const API_ROUTES = [
   { method: 'GET', path: '/api/health', expect: [200], why: 'liveness probe' },
   { method: 'GET', path: '/api/nova/config', expect: [200], why: 'which AI providers have keys' },
   { method: 'GET', path: '/api/nova/diagnostics', expect: [200], why: 'provider status without probing' },
-  { method: 'GET', path: '/api/nova/diagnostics?probe=1', expect: [200], why: 'deep probe, throttled' },
+  {
+    // The deep probe spends provider tokens, so it is an operator action:
+    // no credentials configured answers 403 (locked), a tokenless request 401.
+    // The paid path itself is covered by scripts/test-nova-diagnostics.mjs with
+    // GUARDIAN_ADMIN_TOKEN set.
+    method: 'GET',
+    path: '/api/nova/diagnostics?probe=1',
+    expect: [401, 403],
+    why: 'paid probe: operator credential required, never anonymous',
+  },
   { method: 'GET', path: '/api/workspace/config', expect: [200], why: 'publishable Supabase config or a reason' },
   { method: 'GET', path: '/api/community/config', expect: [200], why: 'community feature switch' },
   { method: 'GET', path: '/api/news/sources', expect: [200], why: 'which news providers have keys (booleans only)' },

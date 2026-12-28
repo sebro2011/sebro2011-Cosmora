@@ -12,7 +12,7 @@ means neither was possible from this environment.
 | --- | --- | --- | --- | --- |
 | `GET /api/health` | local | — | — | 200 |
 | `GET /api/nova/config` | env | `no-store` | — | 200 |
-| `GET /api/nova/diagnostics` | env + optional probe | `no-store`, probe throttled | `checkedAt` | 200 with per-provider status |
+| `GET /api/nova/diagnostics` | env + optional probe | `no-store`, probe throttled | `checkedAt` | 200 with per-provider status; `?probe=1`/`?chat=1` answer 403 (locked) or 401 (no token) without operator credentials |
 | `GET /api/workspace/config` | env | — | — | 200 with booleans only |
 | `GET /api/news/sources` | env | — | — | booleans only |
 
@@ -42,7 +42,10 @@ service.
 ## NOVA AI providers — chat self-test (production `4ec5998`, 2026-11-18T09:05Z)
 
 `GET /api/nova/diagnostics?chat=1` runs the **real chat handler** once per
-configured provider (isolated, 6 s bound, 30 s throttle). Unlike a one-token
+configured provider (isolated, 6 s bound, 30 s throttle). Both paid probes are
+operator actions: they need `GUARDIAN_ADMIN_TOKEN` (or `CRON_SECRET`) as a bearer
+token, and a deployment with neither configured answers `403 DIAGNOSTICS_PROBE_LOCKED`
+while the free key-presence report keeps answering 200. Unlike a one-token
 probe it answers "does a completion come back", and it reports the budgets the
 deployment is really running.
 

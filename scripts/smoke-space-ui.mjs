@@ -1,15 +1,52 @@
-/** Optional Chromium smoke: mocks the YouTube player and community service.
- * Run against a production-mode server (npm run build, then NODE_ENV=production
- * npm start) to verify the actual CSP, not Vite's permissive development CSP.
+/**
+ * Optional Chromium smoke: mocks the YouTube player and community service.
+ *
+ * Run against a production-mode server (`npm run build`, then `NODE_ENV=production
+ * npm start`) to verify the actual CSP, not Vite's permissive development CSP:
+ *
+ *   SPACE_TEST_BASE=http://127.0.0.1:3000 npm run smoke:space-ui
+ *
+ * This is a *smoke*, not a unit test: it needs a browser and a running server, so
+ * it is not part of `npm test`. It used to be called `scripts/test-space-ui.mjs`
+ * with a static `playwright-core` import — a name that promised a test and an
+ * import that crashed with ERR_MODULE_NOT_FOUND because playwright is not a
+ * dependency. Both are fixed here: the package is optional and the file says so.
  */
 import assert from 'node:assert/strict';
-import { chromium as playwright } from 'playwright-core';
+
+async function loadPlaywright() {
+  for (const specifier of ['playwright-core', 'playwright']) {
+    try {
+      const module = await import(specifier);
+      if (module.chromium) return module.chromium;
+    } catch {
+      /* try the next optional package */
+    }
+  }
+  return null;
+}
+
+const playwright = await loadPlaywright();
+if (!playwright) {
+  console.error(
+    'This smoke needs a browser driver. Install one of:\n' +
+      '  npm i -D playwright-core   (and a Chromium build)\n' +
+      '  npm i -D playwright && npx playwright install chromium\n' +
+      'or point CHROMIUM_PATH at an existing Chromium.',
+  );
+  process.exit(2);
+}
 
 let executablePath = process.env.CHROMIUM_PATH;
 let args = ['--no-sandbox'];
 if (!executablePath) {
-  const chromium = (await import('@sparticuz/chromium')).default;
-  executablePath = await chromium.executablePath(); args = chromium.args;
+  try {
+    const chromium = (await import('@sparticuz/chromium')).default;
+    executablePath = await chromium.executablePath();
+    args = chromium.args;
+  } catch {
+    /* fall back to the driver's own Chromium */
+  }
 }
 const base = process.env.SPACE_TEST_BASE || 'http://127.0.0.1:3000';
 const playerApi = `

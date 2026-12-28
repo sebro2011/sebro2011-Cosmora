@@ -72,3 +72,41 @@ test('the server wires both handlers to the shared policy', () => {
   // The swallowed version left a console.error and no exit.
   assert.doesNotMatch(source, /process\.on\('uncaughtException', \(err\) => \{\s*console\.error/, 'the old swallow-only handler is back');
 });
+
+/* ------------------------------ serve mode ------------------------------ */
+
+test('PORT never decides the serve mode', async () => {
+  const { resolveServeMode } = await import('../server/serveMode.ts');
+  // The old heuristic treated any PORT other than 3000 as production, so
+  // `PORT=4000 npm run dev` served a stale dist/ build and ignored source.
+  assert.equal(resolveServeMode({ nodeEnv: 'development', argv: ['node', 'server.ts'] }), 'dev');
+  assert.equal(resolveServeMode({ nodeEnv: undefined, argv: ['node', 'server.ts'] }), 'dev');
+});
+
+test('production and --static select the built app; --static wins over NODE_ENV', async () => {
+  const { resolveServeMode } = await import('../server/serveMode.ts');
+  assert.equal(resolveServeMode({ nodeEnv: 'production', argv: ['node', 'server.ts'] }), 'static');
+  assert.equal(resolveServeMode({ nodeEnv: 'development', argv: ['node', 'server.ts', '--static'] }), 'static');
+  assert.equal(resolveServeMode({ nodeEnv: 'production', argv: ['node', 'server.ts', '--static'] }), 'static');
+});
+
+test('serve-mode log lines say which build is served', async () => {
+  const { describeServeMode } = await import('../server/serveMode.ts');
+  assert.match(describeServeMode('dev', true, '4000'), /dist\/ is ignored on purpose/);
+  assert.match(describeServeMode('static', false, '4000'), /No build found in dist\//);
+  assert.match(describeServeMode('static', true, '3000'), /Source changes are NOT live/);
+});
+
+test('server.ts does not infer production from the port or npm lifecycle', () => {
+  const source = readFileSync(new URL('../server.ts', import.meta.url), 'utf8');
+  assert.equal(
+    /npm_lifecycle_event/.test(source),
+    false,
+    'npm_lifecycle_event cannot distinguish `npm start` from production',
+  );
+  assert.equal(
+    /isProduction\s*=/.test(source),
+    false,
+    'serve mode must come from resolveServeMode()',
+  );
+});

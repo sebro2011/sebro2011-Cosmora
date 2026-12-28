@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": { "api/index.js": { "includeFiles": "server/forge/fonts/*.ttf" } },
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "server/forge/fonts/*.ttf",
+      "maxDuration": 30
+    }
+  },
   "crons": [
     { "path": "/api/news/refresh", "schedule": "0 3 * * *" },
     { "path": "/api/guardian/cron", "schedule": "0 4 * * *" }
@@ -141,8 +146,5 @@
       "source": "/models/(.*).usdz",
       "headers": [{ "key": "Content-Type", "value": "model/vnd.usdz+pr" }]
     }
-  ],
-  "functions": {
-    "api/index.js": { "maxDuration": 30 }
-  }
+  ]
 }

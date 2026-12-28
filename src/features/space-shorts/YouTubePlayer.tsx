@@ -147,7 +147,7 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
       try { instance?.destroy(); } catch { /* already gone */ }
       instance = null;
     };
-    const useNative = () => {
+    const showNativeFallback = () => {
       if (cancelled) return;
       release();
       setStandard(true);
@@ -256,11 +256,11 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
           }
         });
         readyTimer = window.setTimeout(() => {
-          if (!playerRef.current) useNative();
+          if (!playerRef.current) showNativeFallback();
         }, 15000);
       } catch {
         // A blocked script does not mean the privacy-enhanced embed is blocked.
-        useNative();
+        showNativeFallback();
       }
     };
     void mount();
@@ -572,12 +572,16 @@ export default function YouTubePlayer({ video, onClose }: { video: SpaceVideo; o
   const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(video.id)}`;
 
   return (
+    // The player is a composite widget: media keys, arrows and Escape are handled
+    // at the root while focus may sit on any control inside it.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- composite player keyboard model
     <div
       ref={rootRef}
       className="cv-player"
       role="group"
       aria-roledescription={t('cvPlayer')}
       aria-label={video.title}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard-operable player
       tabIndex={0}
       data-status={standard ? 'native' : status}
       data-chrome={visible ? 'shown' : 'hidden'}

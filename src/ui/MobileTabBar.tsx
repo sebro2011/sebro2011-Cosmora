@@ -64,6 +64,7 @@ export default function MobileTabBar({
         tone="strong"
         specular
         aria-label={t('navPrimaryMobile')}
+        data-nav="primary-mobile"
         className="cosmora-dock lg-nav lg-specular fixed z-[var(--lg-z-nav)] lg:hidden"
       >
         <div className="mx-auto flex max-w-lg items-stretch justify-between px-1.5 pt-1.5">

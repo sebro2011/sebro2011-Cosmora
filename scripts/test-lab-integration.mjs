@@ -50,8 +50,10 @@ test('Gravity lab compares equal-height trajectories and stops at the landing po
 
 test('Device posts retain authorship, search matches replies and names, and deletion cleans up', async () => {
   const data = new Map();
+  // Device mode is explicit now: nothing signs in as a side effect of reading
+  // auth state, so the client has to be told this browser is the workspace.
   const client = createLocalSupabaseClient({ getItem: k => data.get(k) ?? null,
-    setItem: (k,v) => data.set(k,v), removeItem: k => data.delete(k) });
+    setItem: (k,v) => data.set(k,v), removeItem: k => data.delete(k) }, { deviceMode: true });
   const userId = (await client.auth.getUser()).data.user.id;
   await client.from('community_posts').insert({body:'Moon'});
   const {data: posts} = await client.from('community_posts').select();

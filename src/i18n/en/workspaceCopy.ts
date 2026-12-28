@@ -315,6 +315,14 @@ export const workspaceCopyEn: Copy = {
   wsAuthErrNetwork: 'The cloud is unreachable. Check your connection and try again.',
   wsAuthErrSession: 'Your session has expired. Sign in again.',
   wsAuthErrUnknown: 'That did not work. Please try again.',
+  wsAuthErrNoEmailDelivery:
+    'This build keeps accounts on this device only, so it cannot send a reset email. Connect a cloud deployment, or delete the local data and start again.',
+  wsDeviceGateTitle: 'Device mode',
+  wsDeviceGateBody:
+    'This browser is the only place your workspace is stored. Nothing is uploaded, no account is needed, and no email can be sent from here.',
+  wsDeviceGateNoEmail:
+    'You signed out of device mode. Your data is still on this device; choose "Use this device" to open it again.',
+  wsDeviceGateCta: 'Use this device',
   wsSignOut: 'Sign out',
   wsSignedInAs: 'Signed in as',
   wsManageProfile: 'Profile and data',

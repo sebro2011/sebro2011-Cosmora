@@ -154,7 +154,7 @@ function render() {
       <I18nextProvider i18n={i18n}>
         <ThemeProvider>
           <RouterProvider>
-            <AuthProvider deviceOnly>
+            <AuthProvider>
               <TrilingualProvider>
                 <App />
               </TrilingualProvider>

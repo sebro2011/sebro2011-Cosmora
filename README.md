@@ -137,11 +137,12 @@ See the [V4 test report](docs/v4/TESTS.md) for current results.
 
 | Claim | Status |
 | --- | --- |
-| 67 suites / 819 tests, `tsc` clean, build reproducible | verified in this environment on 2026-11-13 |
+| 151 test files / 1637 tests, `lint` (types **and** ESLint) clean, build reproducible | verified in this environment on 2026-12-27 — see [`docs/TEST_RESULTS.md`](docs/TEST_RESULTS.md) |
 | Bilingual parity — 1,732 keys in en/si/ta, 0 missing | verified by script |
 | Guardian fleet behaviour (breakers, budgets, lease, recovery) | verified with two coordinators over one store — not multi-region |
 | Live NASA / Gemini / OpenRouter / Supabase reachability | **not verified here** (egress restricted); see `docs/API_STATUS_REPORT.md` |
 | Supabase migration for the Guardian | written, **not applied** (needs approval) |
+| `COSMORA_AI_v3` Python suite (107 tests) and bundle budgets | verified locally and gated in CI (`.github/workflows/verify.yml`) |
 | Browser-level rendering | jsdom in the suites; the gallery above is captured in headless Chromium — see `docs/screenshots/` |
 
 ## Documentation

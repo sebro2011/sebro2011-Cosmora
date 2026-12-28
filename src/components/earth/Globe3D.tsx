@@ -760,7 +760,6 @@ export default function Globe3D({ layer, date, reducedMotion, onFallback, center
     };
     // The scene is built once per quality tier; layer/date/reduced-motion changes
     // are handled by the smaller effects below so the WebGL context is not rebuilt.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveQuality, maxDprCap, maxAnisotropyCap]);
 
   /* ---------------------------- sun / orientation ---------------------------- */
@@ -862,6 +861,9 @@ export default function Globe3D({ layer, date, reducedMotion, onFallback, center
     return () => {
       cancelled = true;
     };
+    // `layer` is a module-level catalogue entry, so `layer.id` identifies it and
+    // the dependencies stay primitives (an object here would refetch every render).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogue object identified by id
   }, [layer.id, date, effectiveQuality, maxTextureWidth]);
 
   const resolutionLabel = textureWidth ? t('earthGlobeTextureRes', { width: textureWidth, height: textureWidth / 2 }) : null;

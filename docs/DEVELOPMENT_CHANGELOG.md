@@ -3,6 +3,111 @@
 Newest first. Every entry states what changed, which files, and how it was verified.
 Nothing here is a plan; if it was not executed it is not listed.
 
+## 2026-12-28 — `npm ci` was failing CI before the first test ran
+
+### What changed
+
+- The first CI run of this branch (job `lint · test · build · audit`, run
+  `52240162313`) failed after 8 s at **Install (lockfile-exact)**:
+  `npm ci` hits `ERESOLVE` because `typescript-eslint@8` declares
+  `peer typescript ">=4.8.4 <6.1.0"` while this repository runs TypeScript 7.
+  Every local install had passed `--legacy-peer-deps` by hand, so the flag was
+  never part of the tree — exactly the kind of failure a CI gate exists to find.
+- `.npmrc` now sets `legacy-peer-deps=true` and says why. It is paired with the
+  existing `typescript-compat` devDependency (TypeScript 6 under an alias) and
+  the `eslint.config.mjs` shim that hands that compiler to typescript-eslint, so
+  `tsc` stays on TypeScript 7 while the linter runs on the TS 6 API.
+- `scripts/test-hygiene.mjs` asserts the three stay together (`.npmrc`, the
+  devDependency, the shim) and that `package-lock.json` resolves the alias, so
+  removing one of them fails a test instead of CI. The Python job
+  (`python · COSMORA_AI_v3`) passed on that same run in 56 s.
+
+- The same CI run also found a **test that depended on the machine's network**
+  (`scripts/test-youtube-meta.mjs`): it asserted 502 for a valid YouTube URL
+  because the sandbox has no egress, so CI — which does — answered 200 from the
+  real watch page. The upstream is now stubbed by hostname (local requests still
+  pass through), and the case covers all four outcomes: unreachable → 502,
+  deleted → 404, a watch page with a duration → 200 `source: 'watch-page'`, and a
+  page without one → 404 rather than a guess.
+
+### Verified
+
+- `npm ci --no-audit --no-fund` — clean, 851 packages, from the committed lock.
+- `npm run test:youtube-meta` — 11 pass / 0 fail, with no network access needed
+  in either direction.
+- The next run (`52250120365`) reached step 57 and found the *same class* once
+  more in `scripts/test-security-performance.mjs`: it asserted `no-store` on
+  `/api/youtube/meta`, which is `public, max-age=3600` when the upstream answers.
+  The cache-header assertions now use `/api/nova/diagnostics` and a 401 from
+  `/api/nova/chat` — both answered locally, both `no-store` in every
+  environment.
+- `npx eslint 'src/**/*.{ts,tsx}'` on that fresh install — clean (the shim still
+  loads TypeScript 6 for typescript-eslint).
+- `npm run test:hygiene` — 9 pass / 0 fail.
+
+---
+
+## 2026-12-27 — Lint is a gate, device mode is explicit, and the test record is checkable
+
+### What changed
+
+- **`npm run lint` was `tsc --noEmit` only.** Nine `eslint-disable-next-line
+  react-hooks/exhaustive-deps` comments sat in the tree that nothing enforced, and
+  jsx-a11y had never run at all. `lint` is now `lint:types && lint:eslint`, with
+  ESLint 9 (flat config), typescript-eslint, `eslint-plugin-react-hooks`
+  (`exhaustive-deps` as an error) and `eslint-plugin-jsx-a11y`. typescript-eslint
+  has no TypeScript 7 support yet, so the config loads the TypeScript 6 compiler
+  API through a `typescript-compat` alias and a module-cache shim; the shim is
+  commented where it lives and can go once upstream catches up.
+- **57 problems became 0** without switching rules off: 18 real hook-dependency
+  fixes (a stale `refreshPending`, a derived `userId`, refs for one-shot callbacks,
+  projection maths inside `useMemo`), and 12 suppressions that each carry a reason
+  — composite widgets that own their keyboard model, modal dialogs handling
+  Escape, `onLoad`/`onError` image fallbacks, and transcribed reference constants
+  (`logGamma` coefficients, the IAU parsec).
+- **Dead mock Supabase modules deleted.** `src/data/localSupabaseClient.ts` is the
+  only device-mode implementation; `scripts/test-local-postgrest.mjs` pins the
+  PostgREST subset it implements with 9 tests (cast comparison, `IS NULL`, NULLS
+  ordering, `count`/`head`, `upsert` on named columns).
+- **Device mode resolves only from an explicit answer.** An unconfigured
+  deployment (`not-configured`/`invalid-url`/`invalid-key`/`key-conflict`) resolves
+  to device; a *failed* probe (unreachable, timeout, 5xx, HTML, 404) does not,
+  because that is an outage and switching modes would hide it and start writing
+  device data. `isUnconfiguredDeployment` states the rule; `test-device-auth.mjs`
+  asserts both halves.
+- **Device-mode chat stays in the device store.** Device mode and "keep chats on
+  this device" now share one path (`useConversations`/`useThread` take
+  `deviceOnly`), so a reader who was on device data before still sees their
+  threads instead of an empty rail.
+- **The paid diagnostics probe is an operator action.** `?probe=1` and `?chat=1`
+  require `GUARDIAN_ADMIN_TOKEN`/`CRON_SECRET`; the route inventory now expects
+  401/403 there instead of 200, and the authorised path is covered by
+  `test-nova-diagnostics.mjs`.
+- **Documentation is verified, not asserted.** `docs/test-results.json` holds the
+  counts; `scripts/test-test-results.mjs` fails when the document, the JSON and
+  the tree disagree (it hashes `scripts/`, `src/`, `server/` and the CI workflow).
+  Superseded phase reports moved to `docs/archive/` with an index. `.env.example`
+  documents the platform-provided Vercel variables, and `audit:env` now allows
+  Vite's own `import.meta.env` booleans while still failing on any undocumented
+  `VITE_` name.
+- **Python is in CI.** A `python · COSMORA_AI_v3` job installs the pinned
+  requirements, runs the 107 unit tests and the synthetic smoke run.
+- **Bundle budgets are enforced.** `scripts/check-bundle-size.mjs` runs as part of
+  `npm run build` and fails on an entry chunk > 120 kB gzip, any chunk > 200 kB,
+  all JS > 2400 kB or all CSS > 130 kB.
+
+### Verified
+
+- `npm run lint` — clean (0 errors, 0 warnings).
+- `npm test` — 1637 pass / 0 fail across 151 test files.
+- `npm run build` — 153 precached entries, `check:pwa` ok, `check:bundle-size` ok.
+- `npm run audit:env` — 53 variables, 0 undocumented, no secret in browser code.
+- `COSMORA_AI_v3` — 107 unit tests pass; the synthetic run writes its artefacts.
+- Not verified: CI itself (nothing was pushed from this sandbox), and the browser
+  E2E suite (`test:e2e`) which needs a browser and a built server.
+
+---
+
 ## 2026-12-26 — A stale `bun.lock` was failing CI on `main`
 
 ### What changed

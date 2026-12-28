@@ -27,7 +27,7 @@ import { CommunityProfile, CommunityReports } from './CommunitySafety';
 import ScienceGroups from './ScienceGroups';
 import CommunityNotifications from './CommunityNotifications';
 import AuthPanel from '../auth/AuthPanel';
-import { getCloudClient } from '../data/supabaseClient';
+import { getWorkspaceClient } from '../data/supabaseClient';
 import type { SupportedLanguage } from '../i18n/translations';
 
 const copy = {
@@ -129,7 +129,10 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
   }, [hasDraft]);
   const [showAuth, setShowAuth] = useState(false);
 
-  useEffect(() => { let alive = true; void getCloudClient().then(c => { if (alive) { setClient(c); if (!c) { setLoading(false); setUnavailable(true); } } }).catch(() => { if (alive) { setLoading(false); setUnavailable(true); } }); return () => { alive = false; }; }, []);
+  useEffect(() => { let alive = true; void getWorkspaceClient().then(c => { if (alive) setClient(c); }).catch(() => { if (alive) { setLoading(false); setUnavailable(true); } }); return () => { alive = false; }; }, []);
+  // Derive the id once: the dependency array can only name primitives, and the
+  // body only needs *whether* there is a user (for likes and the review queue).
+  const userId = auth.user?.id ?? null;
   const refresh = useCallback(async () => {
     if (!client) return;
     setLoading(true); setUnavailable(false);
@@ -140,18 +143,18 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
       const ids = rows.map(p => p.id);
       const [cr, lr, pr] = await Promise.all([
         ids.length ? client.from('community_comments').select('id,post_id,body,status').in('post_id', ids).order('created_at').limit(500) : Promise.resolve({ data: [], error: null }),
-        auth.user && ids.length ? client.from('community_likes').select('post_id').in('post_id', ids) : Promise.resolve({ data: [], error: null }),
+        userId && ids.length ? client.from('community_likes').select('post_id').in('post_id', ids) : Promise.resolve({ data: [], error: null }),
         rows.length ? client.from('community_profiles').select('user_id,display_name,status').in('user_id', [...new Set(rows.map(p => p.author_id))]) : Promise.resolve({ data: [], error: null }),
       ]);
       if (cr.error || lr.error || pr.error) { setUnavailable(true); setLoading(false); return; }
       setNames(Object.fromEntries((pr.data || []).filter(p => p.status === 'approved' || (local && p.status === 'local')).map(p => [p.user_id, p.display_name])));
       setPosts(rows); setComments((cr.data || []) as Comment[]); setLikes((lr.data || []).map((l: { post_id: string }) => l.post_id)); setLoading(false);
-      if (!local && auth.user) { const q = await client.rpc('community_review_queue'); setQueue(q.error ? null : q.data as QueueItem[]); } else setQueue(null);
+      if (!local && userId) { const q = await client.rpc('community_review_queue'); setQueue(q.error ? null : q.data as QueueItem[]); } else setQueue(null);
     } catch {
       setUnavailable(true);
       setLoading(false);
     }
-  }, [client, auth.user?.id, limit, local]);
+  }, [client, userId, limit, local]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => { if (!auth.user?.id && feedScope === 'mine') setFeedScope('all'); }, [auth.user?.id, feedScope]);
   const visiblePosts = selectCommunityFeed(posts, comments, { query: search, bookmarks, names, scope: feedScope, sort: feedSort, userId: auth.user?.id || null });

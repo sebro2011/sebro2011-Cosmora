@@ -220,6 +220,9 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         tabIndex={-1}
         className="lg-backdrop absolute inset-0 z-0 h-full w-full glass-inset"
       />
+      {/* The modal dialog owns Escape (close) and Tab/arrow handling for the
+          combobox it contains, so the listener belongs on the dialog itself. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- modal dialog keyboard model */}
       <div
         ref={panelRef}
         role="dialog"

@@ -84,3 +84,30 @@ test('news feed renders outage, retry, empty and provider data', async () => {
     await act(async () => root.unmount()); root = null;
   } finally { globalThis.fetch = originalFetch; clearNasaApiCache(); dom.window.close(); }
 });
+
+test('no fabricated APOD or news content ships in the runtime', async () => {
+  const cache = await import('../lib/dbCache.js');
+  for (const name of ['HARDCODED_MOCK_APOD', 'HARDCODED_MOCK_NEWS', 'getMockApodFallback', 'getMockNewsFallback']) {
+    assert.equal(name in cache, false, `${name} must not exist: fake content attributed to NASA is a liability`);
+  }
+
+  // Belt and braces: the fabricated records themselves are gone from the tree
+  // (the honest comment that explains why they are gone may remain).
+  const { readdir, readFile } = await import('node:fs/promises');
+  const roots = ['lib', 'src'];
+  const offenders = [];
+  async function walk(dir) {
+    for (const entry of await readdir(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true })) {
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) await walk(path);
+      else if (/\.(js|jsx|ts|tsx|mjs)$/.test(entry.name)) {
+        const text = await readFile(new URL(`../${path}`, import.meta.url), 'utf8');
+        for (const marker of ['The Pillars of Creation in Deep Infrared', 'news-mock-', 'Pillars of Creation in Deep Infrared']) {
+          if (text.includes(marker)) offenders.push(`${path}: ${marker}`);
+        }
+      }
+    }
+  }
+  for (const root of roots) await walk(root);
+  assert.deepEqual(offenders, [], 'no fabricated science content is committed to the runtime');
+});

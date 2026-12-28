@@ -1,14 +1,56 @@
 // The production CSP disallows in-browser WASM. Shape locally on NOVA's server,
 // with no browser, external font service, HTML interpreter or model involved.
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 let hb: typeof import('harfbuzzjs');
 import { PDFDocument, PDFName, PDFHexString, PDFString, type PDFPage } from 'pdf-lib';
 import { sourceUrl } from '../../src/lib/forge/sourceUrl';
 import type { ReportBlock } from '../../src/lib/forge/passport';
 
-function loadFaces() {
-  return ['latin', 'sinhala', 'tamil'].map((file, index) => {
-    const bytes = readFileSync('server/forge/fonts/' + file + '.ttf');
+/**
+ * Where the bundled TTFs can live, resolved relative to *this module* rather
+ * than the process working directory.
+ *
+ * The old loader read `server/forge/fonts/*.ttf` from the CWD, which works when
+ * `tsx server.ts` runs from the repository root and fails in the Vercel function,
+ * where the CWD is `/var/task` and the entry file is the bundled `api/index.js`.
+ * `vercel.json` ships the fonts through `includeFiles`, which preserves the
+ * `server/forge/fonts/…` layout inside the function bundle, so the second
+ * candidate below is the one production takes:
+ *
+ *   1. `<repo>/server/forge/fonts/x.ttf`     — tsx / vite dev, import.meta.url = server/forge/
+ *   2. `<bundle>/server/forge/fonts/x.ttf`   — bundled `api/index.js` (…/api/index.js)
+ */
+export const FONT_FILES = ['latin', 'sinhala', 'tamil'] as const;
+
+export function fontCandidates(file: string): string[] {
+  const name = `${file}.ttf`;
+  return [
+    fileURLToPath(new URL(`./fonts/${name}`, import.meta.url)),
+    fileURLToPath(new URL(`../server/forge/fonts/${name}`, import.meta.url)),
+    fileURLToPath(new URL(`../../server/forge/fonts/${name}`, import.meta.url)),
+  ];
+}
+
+/** Read a Forge font from the first candidate that exists, or fail loudly. */
+export function readFontBytes(file: string): Buffer {
+  const tried: string[] = [];
+  for (const path of fontCandidates(file)) {
+    try {
+      return readFileSync(path);
+    } catch {
+      tried.push(path);
+    }
+  }
+  throw new Error(
+    `FORGE_FONT_MISSING: ${file}.ttf was not found. Checked: ${tried.join(', ')}. ` +
+      'If this is a deployment, vercel.json must keep the includeFiles glob "server/forge/fonts/*.ttf".',
+  );
+}
+
+export function loadFaces() {
+  return FONT_FILES.map((file, index) => {
+    const bytes = readFontBytes(file);
     const face = new hb.Face(new hb.Blob(Uint8Array.from(bytes).buffer));
     return {
       font: new hb.Font(face),

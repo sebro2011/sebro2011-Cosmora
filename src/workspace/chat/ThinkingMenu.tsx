@@ -146,6 +146,9 @@ export default function ThinkingMenu({
           id={listId}
           role="listbox"
           aria-label={t('wsThinkingLabel')}
+          // A listbox that manages focus with aria-activedescendant must itself be
+          // in the tab order, otherwise keyboard users cannot reach the options.
+          tabIndex={0}
           aria-activedescendant={`${listId}-${levels[activeIndex]}`}
           className="nova-thinking__menu"
           onKeyDown={(event) => {

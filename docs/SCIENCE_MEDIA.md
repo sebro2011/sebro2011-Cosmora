@@ -17,3 +17,20 @@ its own explanatory text in three languages. NASA does not endorse Cosmora.
 Before redistributing, review the [NASA media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/)
 and any third-party notices on the original pages. Other videos in
 CosmoVision remain on their providers’ services.
+
+## Where these files are served from
+
+Every clip and poster above is committed under `public/shorts/` (~8 MB in
+total) and served by the app's own origin at `/shorts/<name>.mp4`. Three
+consequences, stated so nobody has to rediscover them:
+
+- **They are in the repository, not on a CDN.** A deploy ships them and a clone
+  pays for them. Moving them to object storage is a deployment decision, not a
+  code one: `ScienceReels.tsx` builds the URL as `/shorts/<id>.mp4`, so an
+  environment variable for a media origin is the only change needed.
+- **They are not precached.** `npm run check:pwa` asserts the PWA precache holds
+  app shell assets only; a visitor on a metered connection should not download
+  8 MB of video to read a page.
+- **`public/media/nova-ai-ambient.mp4` is not NASA material.** It is the ambient
+  workspace background (AI-produced, 320 kB) and is listed here only so the two
+  folders are not confused.

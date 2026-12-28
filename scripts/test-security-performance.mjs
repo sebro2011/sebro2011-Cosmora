@@ -86,10 +86,20 @@ test('cache headers: cacheable GET endpoints get Cache-Control, others get no-st
     const health = await request('/api/health');
     assert.ok(String(health.headers['cache-control']).includes('max-age=60'));
 
-    // A non-cacheable GET API path should not be cached. (Runs before rate
-    // limiting exhausts the /api/youtube/meta window in later tests.)
-    const meta = await request('/api/youtube/meta?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ');
-    assert.ok(String(meta.headers['cache-control']).includes('no-store'));
+    // A non-cacheable GET API path should not be cached. This used to assert
+    // /api/youtube/meta with a real video URL, which passed only because the
+    // sandbox cannot reach YouTube: on a runner that can, the route *succeeds*
+    // and correctly asks for `max-age=3600`, so the test failed for the right
+    // reason and the wrong premise. `/api/nova/diagnostics` is answered locally
+    // and is `no-store` in every environment.
+    const diagnostics = await request('/api/nova/diagnostics');
+    assert.equal(diagnostics.statusCode, 200);
+    assert.ok(String(diagnostics.headers['cache-control']).includes('no-store'));
+
+    // The same header on an error path that cannot touch the network.
+    const refused = await request('/api/nova/chat', { method: 'POST', body: {} });
+    assert.equal(refused.statusCode, 401);
+    assert.ok(String(refused.headers['cache-control']).includes('no-store'));
   } finally {
     await stop();
   }

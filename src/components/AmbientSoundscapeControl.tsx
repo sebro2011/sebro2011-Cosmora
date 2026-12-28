@@ -32,6 +32,9 @@ export function AmbientSoundscapeControl({ lang, className = '' }: { lang: Suppo
   }, [expanded]);
 
   return (
+    // Escape is handled at the container so any control inside the panel can
+    // dismiss it; the controls themselves are real buttons and a native select.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- container-level Escape handling
     <div ref={container} className={`sky-sound ${className}`} onKeyDown={event => {
       if (event.key === 'Escape' && expanded) {
         event.stopPropagation();
