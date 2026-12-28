@@ -12,8 +12,8 @@ workflow, so a green table cannot outlive the code it describes).
 | --- | --- |
 | `npm ci --no-audit --no-fund` | clean, 851 packages from the committed lock |
 | `npm run lint` | **clean** — `tsc --noEmit` *and* ESLint: 0 errors, 0 warnings |
-| `npm test` (full chain) | **1595 pass / 0 fail / 0 skipped** across **149** test files |
-| `npm run build` | exit 0 · 153 precached PWA entries (4.23 MiB) · `check:pwa` ok · `check:bundle-size` ok (entry 93.7 kB gzip, largest chunk 176.5 kB, all JS 2068.2 kB, CSS 99.5 kB) |
+| `npm test` (full chain) | **1597 pass / 0 fail / 0 skipped** across **149** test files |
+| `npm run build` | exit 0 · 153 precached PWA entries (4.22 MiB) · `check:pwa` ok · `check:bundle-size` ok (entry 94.1 kB gzip, largest chunk 176.5 kB, all JS 2066.8 kB, CSS 99.5 kB) |
 | `npm run check:bundle` | `api/index.js` regenerated from `server/` and committed — in sync |
 | `npm run audit:env` | 53 variables · 0 undocumented · no secret reachable from browser code |
 | `npm run test:e2e` | NOT MEASURED — Playwright is not installed in this sandbox (the probe reports the same, as before) |
@@ -28,12 +28,12 @@ What changed in this pass, and what proves it:
 | Cloud data can still be rescued | `scripts/test-cloud-export.mjs` (9) — `cosmora-cloud-export-v1` validation, id-preserving upsert, `user_id` re-keying; read-only CLI `scripts/migrate-cloud-to-device.mjs` |
 | Search works over the browser tables | `scripts/test-workspace-search.mjs` (6) — the device `nova_search` returns the SQL contract (`<mark>` snippet, rank, limit clamp) and the surface's gate, debounce, scope chips, retry and keyboard paths |
 | No sign-in anywhere: the account API, the CosmoVision upload/report/moderation dialogs and the last "Sign in…" copy are deleted | `scripts/test-device-auth.mjs` (9, rewritten) — `auth` exposes no sign-in/sign-up/sign-out/password method, one identity, nothing to sign out of; 71 retired `sf*` keys removed with exact en/si/ta parity (`test:phase8c`) |
-| Chat is honest about where it lives | `scripts/test-workspace-chat.mjs` (26, rewritten) — both turns land in `nova_local_chat_v1`, nothing is posted to `/api/nova/chat`, list actions, copy/regenerate, SI/TA copy |
+| Chat is honest about where it lives **and lives in the same store as everything else** | `scripts/test-workspace-chat.mjs` (28) — both turns land in `nova-local-db:conversations`/`messages` owned by `device-local-user`, nothing is posted to `/api/nova/chat`, the tables are capped and clamped by the data plane, and a pre-tables thread is imported once and its key deleted |
 | Every surface says "this device" | `scripts/test-workspace-settings.mjs` (11), `test-workspace-modules.mjs` (13, incl. the private Star Library), `test-workspace-home.mjs` (13), copy in `src/i18n/{en,si,ta}` |
 | The docs describe what ships | `docs/TECHNICAL_ARCHITECTURE.md` § *Auth and data plane*, `docs/nova/DEPLOYMENT_TROUBLESHOOTING.md` rewritten, `/api/workspace/config` removed from `docs/API_STATUS_REPORT.md` and `docs/nova/API_INVENTORY.md` (48 routes) |
 | `check:deployment` probes what the app actually calls | rewritten to `/api/nova/config` + `/`; it no longer reports a removed route as a misconfiguration |
 
-The suite is smaller than the previous pass (1637 → 1595) because the tests that
+The suite is smaller than the previous pass (1637 → 1597) because the tests that
 asserted cloud-only behaviour — provider fallback ladders, `/api/nova/chat`
 error taxonomy, workspace sync/outbox, cloud config probing — describe paths
 that no longer exist. They were deleted rather than kept green against dead

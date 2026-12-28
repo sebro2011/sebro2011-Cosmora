@@ -12,16 +12,69 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import {
-  LOCAL_CHAT_KEY,
-  appendLocalMessage,
-  createLocalConversation,
-  listLocalConversations,
-  listLocalMessages,
-  readLocalChat,
-} from '../src/workspace/chat/localChat.ts';
+import { DEVICE_USER_ID, LEGACY_CHAT_KEY, createLocalSupabaseClient } from '../src/data/localSupabaseClient.ts';
 
 /* ------------------------------------------------------------------ fixtures */
+
+const TABLE_PREFIX = 'nova-local-db:';
+
+/** Read a device table the way the adapter does. */
+function table(name) {
+  const raw = window.localStorage.getItem(`${TABLE_PREFIX}${name}`);
+  return raw ? JSON.parse(raw) : [];
+}
+
+function writeTable(name, rows) {
+  window.localStorage.setItem(`${TABLE_PREFIX}${name}`, JSON.stringify(rows));
+}
+
+const NOW = '2026-12-01T09:00:00.000Z';
+
+function conversationRow(id, title, extra = {}) {
+  return {
+    id,
+    user_id: DEVICE_USER_ID,
+    project_id: null,
+    title,
+    archived: false,
+    pinned: false,
+    last_message_at: NOW,
+    deleted_at: null,
+    created_at: NOW,
+    updated_at: NOW,
+    ...extra,
+  };
+}
+
+function messageRow(id, conversationId, role, content, extra = {}) {
+  return {
+    id,
+    conversation_id: conversationId,
+    user_id: DEVICE_USER_ID,
+    role,
+    content,
+    provider: role === 'assistant' ? 'device-science' : null,
+    model: role === 'assistant' ? 'nova-device-science' : null,
+    is_error: false,
+    seq: 1,
+    created_at: NOW,
+    updated_at: NOW,
+    ...extra,
+  };
+}
+
+/** Seed a thread the way the app stores it: two rows in two tables. */
+function seedThread(id, title, messages = []) {
+  writeTable('conversations', [...table('conversations'), conversationRow(id, title)]);
+  writeTable('messages', [
+    ...table('messages'),
+    ...messages.map((row, index) => messageRow(`${id}-m${index}`, id, row.role, row.content, { seq: index + 1 })),
+  ]);
+}
+
+const conversations = () => table('conversations');
+const messages = () => table('messages');
+const messagesFor = (id) => messages().filter((row) => row.conversation_id === id);
 
 function installDom(path = '/chat') {
   const dom = new JSDOM('<!doctype html><html lang="en"><body><div id="root"></div></body></html>', {
@@ -198,11 +251,12 @@ test('the device conversation store is the only history the surface reads', asyn
   const dom = installDom();
   try {
     stubFetch();
-    const thread = createLocalConversation('Lagrange points');
-    appendLocalMessage({ conversationId: thread.id, role: 'user', content: 'What is a Lagrange point?' });
-    appendLocalMessage({ conversationId: thread.id, role: 'assistant', content: 'A gravity-balance region.' });
+    seedThread('conv-lagrange', 'Lagrange points', [
+      { role: 'user', content: 'What is a Lagrange point?' },
+      { role: 'assistant', content: 'A gravity-balance region.' },
+    ]);
 
-    const app = await mountChat({ path: `/chat/${thread.id}` });
+    const app = await mountChat({ path: '/chat/conv-lagrange' });
     await app.settle(120);
 
     assert.match(app.text(), /Lagrange points/);
@@ -237,15 +291,16 @@ test('sending a question stores both turns in this browser and answers locally',
     const app = await mountChat();
     await ask(app, 'What is the Moon phase tonight in Colombo?');
 
-    const conversations = listLocalConversations();
-    assert.equal(conversations.length, 1, 'one conversation was created');
-    const messages = listLocalMessages(conversations[0].id);
-    assert.equal(messages.length, 2, 'the question and the answer are saved');
-    assert.equal(messages[0].role, 'user');
-    assert.match(messages[0].content, /Moon phase tonight in Colombo/);
-    assert.equal(messages[1].role, 'assistant');
-    assert.match(messages[1].content, /gibbous|waning|waxing|Moon/i);
-    assert.equal(messages[1].is_error, false);
+    const stored = conversations();
+    assert.equal(stored.length, 1, 'one conversation row was created');
+    const thread = messagesFor(stored[0].id);
+    assert.equal(thread.length, 2, 'the question and the answer are saved as rows');
+    assert.equal(thread[0].role, 'user');
+    assert.match(thread[0].content, /Moon phase tonight in Colombo/);
+    assert.equal(thread[1].role, 'assistant');
+    assert.match(thread[1].content, /gibbous|waning|waxing|Moon/i);
+    assert.equal(thread[1].is_error, false);
+    assert.equal(thread[0].user_id, DEVICE_USER_ID, 'rows are owned by the device identity');
 
     assert.equal(assistantBubbles().length, 1);
     assert.doesNotMatch(app.text(), /not saved/);
@@ -266,8 +321,8 @@ test('a stored thread survives a remount, and its rows carry real timestamps', a
     stubFetch();
     const first = await mountChat();
     await ask(first, 'Compare Earth and Mars');
-    const [{ id }] = listLocalConversations();
-    const [question, answer] = listLocalMessages(id);
+    const [{ id }] = conversations();
+    const [question, answer] = messagesFor(id);
     assert.ok(Date.parse(question.created_at), 'the question has a parsable timestamp');
     assert.ok(Date.parse(answer.created_at), 'the answer has a parsable timestamp');
     await first.unmount();
@@ -304,11 +359,9 @@ test('rename, pin, archive and delete update the stored rows', async () => {
   const dom = installDom();
   try {
     stubFetch();
-    const thread = createLocalConversation('Old title');
-    appendLocalMessage({ conversationId: thread.id, role: 'user', content: 'hello' });
-    const other = createLocalConversation('Archived thread');
-    appendLocalMessage({ conversationId: other.id, role: 'user', content: 'keep me' });
-    const app = await mountChat({ path: `/chat/${thread.id}` });
+    seedThread('conv-old', 'Old title', [{ role: 'user', content: 'hello' }]);
+    seedThread('conv-archived', 'Archived thread', [{ role: 'user', content: 'keep me' }]);
+    const app = await mountChat({ path: '/chat/conv-lagrange' });
     await app.settle(120);
 
     await click(app.act, sidebarAction('Rename'));
@@ -317,30 +370,30 @@ test('rename, pin, archive and delete update the stored rows', async () => {
     await typeInto(app.act, input, 'New title');
     await submit(app.act, document.querySelector('aside form'));
     assert.match(app.text(), /New title/);
-    assert.equal(readLocalChat().conversations[0].title, 'New title');
+    assert.equal(conversations()[0].title, 'New title');
 
     await click(app.act, sidebarAction('Pin'));
     await app.settle(60);
-    assert.equal(readLocalChat().conversations[0].pinned, true);
+    assert.equal(conversations()[0].pinned, true);
 
     // Delete: the row stays in the device store, marked deleted.
     await click(app.act, sidebarAction('Delete'));
     await app.settle(60);
-    const rows = readLocalChat().conversations;
+    const rows = conversations();
     assert.equal(rows.length, 2, 'no conversation row is destroyed');
     const deleted = rows.filter((row) => row.deleted_at);
     assert.equal(deleted.length, 1, 'exactly one row is marked deleted');
     assert.doesNotMatch(app.text(), /New title/);
 
     // Archive the surviving thread: it leaves the active list but stays readable.
-    const survivor = readLocalChat().conversations.find((row) => !row.deleted_at);
+    const survivor = conversations().find((row) => !row.deleted_at);
     const survivorItem = [...document.querySelectorAll('aside li')].find((node) => node.textContent.includes(survivor.title));
     assert.ok(survivorItem, 'the surviving thread is listed');
     await click(app.act, survivorItem.querySelector('a') ?? survivorItem);
     await app.settle(150);
     await click(app.act, sidebarAction('Archive'));
     await app.settle(150);
-    assert.equal(readLocalChat().conversations.find((row) => row.id === survivor.id).archived, true);
+    assert.equal(conversations().find((row) => row.id === survivor.id).archived, true);
     assert.equal([...document.querySelectorAll('aside li')].some((node) => node.textContent.includes(survivor.title)), false);
     await app.unmount();
   } finally {
@@ -376,8 +429,8 @@ test('copy writes the exact answer text and confirms once', async () => {
     const app = await mountChat();
     await ask(app, 'How does the greenhouse effect work?');
 
-    const [{ id }] = listLocalConversations();
-    const answer = listLocalMessages(id).find((row) => row.role === 'assistant').content.trim();
+    const [{ id }] = conversations();
+    const answer = messagesFor(id).find((row) => row.role === 'assistant').content.trim();
     const copy = [...document.querySelectorAll('button')].find((node) => node.getAttribute('aria-label') === 'Copy');
     assert.ok(copy, 'the answer offers a copy button');
     await click(app.act, copy);
@@ -406,8 +459,8 @@ test('regenerate replaces the answer instead of stacking a second one', async ()
     await app.settle(500);
 
     assert.equal(assistantBubbles().length, 1, 'still one answer bubble');
-    const [{ id }] = listLocalConversations();
-    const messages = listLocalMessages(id);
+    const [{ id }] = conversations();
+    const messages = messagesFor(id);
     assert.equal(messages.filter((row) => row.role === 'assistant').length, 1, 'the stored reply was replaced');
     assert.equal(messages.filter((row) => row.role === 'user').length, 1);
     await app.unmount();
@@ -424,14 +477,14 @@ test('a prompt queued from Home is sent exactly once by the chat surface', async
     const app = await mountChat();
     await app.settle(600);
 
-    const conversations = listLocalConversations();
-    assert.equal(conversations.length, 1);
-    const messages = listLocalMessages(conversations[0].id);
-    assert.equal(messages.filter((row) => row.role === 'user').length, 1, 'the queued prompt ran once');
-    assert.equal(messages.filter((row) => row.role === 'assistant').length, 1);
+    const stored = conversations();
+    assert.equal(stored.length, 1);
+    const first = messagesFor(stored[0].id);
+    assert.equal(first.filter((row) => row.role === 'user').length, 1, 'the queued prompt ran once');
+    assert.equal(first.filter((row) => row.role === 'assistant').length, 1);
     assert.equal(window.sessionStorage.getItem('nova_pending_prompt'), null, 'the queue is cleared');
     await app.settle(300);
-    assert.equal(listLocalMessages(conversations[0].id).length, 2, 'and never replayed');
+    assert.equal(messagesFor(stored[0].id).length, 2, 'and never replayed');
     await app.unmount();
   } finally {
     dom.window.close();
@@ -459,8 +512,7 @@ test('both chat scroll regions are keyboard reachable and labelled', async () =>
   const dom = installDom();
   try {
     stubFetch();
-    const thread = createLocalConversation('Thread');
-    appendLocalMessage({ conversationId: thread.id, role: 'user', content: 'hello' });
+    seedThread('conv-regions', 'Thread', [{ role: 'user', content: 'hello' }]);
     const app = await mountChat();
     await app.settle(120);
 
@@ -481,7 +533,7 @@ test('the chat surface is fully translated in Sinhala and Tamil', async () => {
   const dom = installDom();
   try {
     stubFetch();
-    createLocalConversation('Thread');
+    seedThread('conv-translated', 'Thread', [{ role: 'user', content: 'hello' }]);
     const app = await mountChat();
     await app.settle(120);
 
@@ -502,7 +554,7 @@ test('the chat surface is fully translated in Sinhala and Tamil', async () => {
   }
 });
 
-test('the device store stays bounded: revisiting keeps the key and its version', async () => {
+test('a saved thread is a row in the workspace tables, owned by this device', async () => {
   const dom = installDom();
   try {
     stubFetch();
@@ -510,11 +562,88 @@ test('the device store stays bounded: revisiting keeps the key and its version',
     await ask(app, 'How does the greenhouse effect work?');
     await app.unmount();
 
-    const raw = JSON.parse(window.localStorage.getItem(LOCAL_CHAT_KEY));
-    assert.equal(raw.version, 1);
-    assert.ok(Array.isArray(raw.conversations) && raw.conversations.length === 1);
-    assert.ok(Array.isArray(raw.messages) && raw.messages.length === 2);
-    assert.equal(raw.conversations[0].user_id, 'local-guest', 'rows are stamped as this device, not an account');
+    const stored = conversations();
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].user_id, DEVICE_USER_ID, 'owned by the device identity, not a guest string');
+    const thread = messagesFor(stored[0].id);
+    assert.equal(thread.length, 2);
+    assert.ok(thread.every((row) => row.user_id === DEVICE_USER_ID));
+    assert.equal(window.localStorage.getItem(LEGACY_CHAT_KEY), null, 'no second chat store is written');
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('the chat tables are capped and clamped by the data plane, not by the surface', async () => {
+  const dom = installDom();
+  try {
+    const client = createLocalSupabaseClient(window.localStorage, { deviceMode: true });
+    for (let index = 0; index < 45; index += 1) {
+      await client.from('conversations').insert({
+        id: `cap-${index}`,
+        user_id: DEVICE_USER_ID,
+        title: `Conversation ${index}`,
+        created_at: `2026-01-${String(index + 1).padStart(2, '0')}T00:00:00.000Z`,
+      });
+    }
+    const stored = conversations();
+    assert.equal(stored.length, 40, 'the conversations table keeps at most 40 rows');
+    assert.equal(stored.some((row) => row.id === 'cap-0'), false, 'and drops the oldest first');
+    assert.ok(stored.some((row) => row.id === 'cap-44'), 'the newest row survives');
+
+    await client.from('messages').insert({
+      id: 'cap-message',
+      conversation_id: 'cap-44',
+      user_id: DEVICE_USER_ID,
+      role: 'user',
+      content: 'x'.repeat(25_000),
+      created_at: '2026-02-01T00:00:00.000Z',
+    });
+    assert.equal(messagesFor('cap-44')[0].content.length, 20_000, 'a single message cannot exceed the bound');
+
+    await client.from('conversations').insert({
+      id: 'cap-title',
+      user_id: DEVICE_USER_ID,
+      title: 'y'.repeat(200),
+      created_at: '2026-02-02T00:00:00.000Z',
+    });
+    assert.equal(conversations().find((row) => row.id === 'cap-title').title.length, 120);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('a thread from the retired chat store is imported once, then the key is gone', async () => {
+  const dom = installDom();
+  try {
+    stubFetch();
+    window.localStorage.setItem(
+      LEGACY_CHAT_KEY,
+      JSON.stringify({
+        version: 1,
+        conversations: [
+          { id: 'legacy-conv', user_id: 'local-guest', title: 'Legacy thread', pinned: false, archived: false, created_at: NOW, updated_at: NOW, last_message_at: NOW },
+        ],
+        messages: [
+          { id: 'legacy-m1', conversation_id: 'legacy-conv', user_id: 'local-guest', role: 'user', content: 'Saved before the tables existed', provider: null, model: null, is_error: false, seq: 1, created_at: NOW, updated_at: NOW },
+          { id: 'legacy-m2', conversation_id: 'legacy-conv', user_id: 'local-guest', role: 'assistant', content: 'Old answer', provider: 'local', model: 'local-science', is_error: false, seq: 2, created_at: NOW, updated_at: NOW },
+        ],
+      }),
+    );
+
+    const app = await mountChat({ path: '/chat/legacy-conv' });
+    await app.settle(200);
+
+    assert.match(app.text(), /Legacy thread/, 'the imported thread is listed and open');
+    assert.equal(assistantBubbles().length, 1);
+    assert.match(document.querySelector('.nova-msg--assistant').textContent, /Old answer/);
+
+    assert.equal(window.localStorage.getItem(LEGACY_CHAT_KEY), null, 'the old store is removed after the import');
+    const imported = conversations().find((row) => row.id === 'legacy-conv');
+    assert.ok(imported, 'and its rows live in the conversations table now');
+    assert.equal(imported.user_id, DEVICE_USER_ID, 're-keyed to the device identity');
+    assert.equal(messagesFor('legacy-conv').length, 2);
+    await app.unmount();
   } finally {
     dom.window.close();
   }

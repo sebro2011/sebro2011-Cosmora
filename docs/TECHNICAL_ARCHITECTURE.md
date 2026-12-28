@@ -79,7 +79,7 @@ switch to, so no mode is negotiated and nothing waits on a server decision.
 | | How it works |
 | --- | --- |
 | Identity | credential-less device identity (`DEVICE_USER_ID = 'device-local-user'`, no email) created on first open; no sign-in, no sign-up, no password reset |
-| Storage | `localStorage` tables (`nova-local-db:<table>`) through `src/data/localSupabaseClient.ts`, a PostgREST/`supabase-js` subset; chat history in `nova_local_chat_v1` |
+| Storage | `localStorage` tables (`nova-local-db:<table>`) through `src/data/localSupabaseClient.ts`, a PostgREST/`supabase-js` subset — one store for everything, chat included (`conversations` / `messages`) |
 | Chat replies | the on-device space-knowledge engine, labelled as such; `/api/nova/chat` is never called by the workspace |
 | Server | `/api/workspace/config` is gone; the workspace routes make no data calls to the server |
 
@@ -87,6 +87,20 @@ switch to, so no mode is negotiated and nothing waits on a server decision.
 being opened) and `ready`. It exposes `deviceOnly: true`, `profile`,
 `updateProfile`, `importLocalThread`, `exportData`, `deleteAllData` and
 `importCloudExport`.
+
+Three properties keep the store honest:
+
+- **One store.** Chat writes `conversations` and `messages` through the same
+  repositories as projects, documents and the Star Library, which is why search
+  and export see a thread at all. The older chat-only key (`nova_local_chat_v1`)
+  is imported once on the first open, re-keyed to the device identity, and then
+  deleted.
+- **Bounded.** `localStorage` is a few megabytes, so the two tables that grow
+  with every message are capped in the data plane: 40 conversations, 800
+  messages, 20 000 characters per message, 120 per title. The oldest rows go
+  first; nothing else is touched.
+- **No preference to sync.** There is no "keep chats on this device" switch,
+  because there is nowhere else for them to go.
 
 Two seams keep this honest and testable:
 
