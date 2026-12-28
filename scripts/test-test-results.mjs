@@ -12,9 +12,10 @@
  *     numbers — no count exists in only one of the two places.
  *  3. The recorded suite count equals the number of test files the `npm test`
  *     chain actually reaches, resolved through composite scripts.
- *  4. `scripts/`, `src/` and the server are unchanged since the record was
- *     written (`*_sha256`). Any edit invalidates the record, so a green table
- *     cannot outlive the code it describes.
+ *  4. `scripts/`, `src/`, `server/`, `package.json`, the lockfile and `.npmrc`
+ *     are unchanged since the record was written (`*_sha256`). Any edit
+ *     invalidates the record, so a green table cannot outlive the code it
+ *     describes.
  *  5. The COSMORA_AI_v3 figure is marked as the last recorded run, and CI
  *     actually runs that suite — the gate exists, not just the number.
  *
@@ -121,7 +122,7 @@ test('the recorded suite count is what `npm test` reaches', () => {
 });
 
 test('the record is not older than the code it describes', () => {
-  const chain = treeHash(['scripts', 'package.json', 'package-lock.json']);
+  const chain = treeHash(['scripts', 'package.json', 'package-lock.json', '.npmrc']);
   assert.equal(
     record.chain_sha256,
     chain,

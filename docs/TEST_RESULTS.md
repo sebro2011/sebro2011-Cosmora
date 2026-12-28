@@ -1,6 +1,6 @@
 # Test results
 
-## Latest full run: 2026-12-27 (audit remediation pass), branch `arena/16a8d00c-sebro2011-cosmora`
+## Latest full run: 2026-12-28 (audit remediation pass), branch `arena/16a8d00c-sebro2011-cosmora`
 
 Every row below was executed on this branch; nothing is carried over from an
 earlier run. `docs/test-results.json` holds the same numbers in machine-readable
@@ -10,6 +10,7 @@ workflow, so a green table cannot outlive the code it describes).
 
 | Command | Result |
 | --- | --- |
+| `npm ci --no-audit --no-fund` | clean, 851 packages — exactly what CI runs, peer resolution included (see below) |
 | `npm run lint` | **clean** — `tsc --noEmit` *and* ESLint (`eslint 'src/**/*.{ts,tsx}'`): 0 errors, 0 warnings |
 | `npm test` (full chain) | **1637 pass / 0 fail / 0 skipped** across **151** test files |
 | `npm run build` | exit 0 · 153 precached PWA entries · `check:pwa` ok · `check:bundle-size` ok (entry 103.3 kB gzip, largest chunk 176.5 kB, all JS 2137.3 kB, CSS 99.5 kB) |
@@ -28,6 +29,16 @@ What changed in this pass, and what proves it:
 | The paid diagnostics probe is locked down | `scripts/api-routes.mjs` now expects 401/403 for `?probe=1`, with the authorised path covered by `scripts/test-nova-diagnostics.mjs` |
 | Docs are checkable | `docs/archive/` holds the superseded phase reports; the drift check above ties this document to `docs/test-results.json` |
 | Python is checked by CI, not just quoted | new `python · COSMORA_AI_v3` job in `.github/workflows/verify.yml`: pinned install, unit tests, synthetic smoke run |
+
+`npm ci` needed one committed change to work at all: typescript-eslint@8
+peer-requires `typescript >=4.8.4 <6.1.0` and this repository runs TypeScript 7,
+so the install failed with `ERESOLVE` before any test could run. `.npmrc` now
+sets `legacy-peer-deps=true` with the reason, `typescript-compat` (TypeScript 6
+under an alias) is installed alongside it, and `eslint.config.mjs` hands that
+compiler to typescript-eslint; `scripts/test-hygiene.mjs` asserts all three stay
+together and that the lockfile resolves the alias. This was found by CI, not by
+the local runs — a green local suite had been installing with a flag the
+workflow did not pass.
 
 CI was not triggered from this sandbox (nothing was pushed); the local
 equivalents of every CI step were run. The dependency audit keeps its previous

@@ -71,6 +71,35 @@ test('CI installs from the lockfile it shares with the docs', () => {
   assert.match(workflow, /npm ci/, 'CI must use the committed npm lockfile');
   assert.doesNotMatch(workflow, /\bbun (install|i)\b/, 'CI must not use the removed bun workflow');
   assert.ok(existsSync('package-lock.json'));
+
+  /**
+   * `npm ci` failed in CI (8 s, at the install step) because typescript-eslint@8
+   * peer-requires `typescript >=4.8.4 <6.1.0` while this repository runs
+   * typescript 7. The local workaround was an install flag; CI has none, so the
+   * fix is checked in. These assertions keep the three halves together, because
+   * dropping one of them turns either the install or the linter red:
+   *   1. `.npmrc` allows the legacy peer resolution;
+   *   2. `typescript-compat` (typescript 6 under an alias) is installed;
+   *   3. `eslint.config.mjs` hands that compiler to typescript-eslint.
+   * When typescript-eslint supports TS 7, all three go away together.
+   */
+  const npmrc = readFileSync('.npmrc', 'utf8');
+  assert.match(npmrc, /^legacy-peer-deps=true$/m, '.npmrc must allow the peer resolution CI cannot pass any other way');
+  assert.match(npmrc, /typescript-eslint/, 'the flag must say why it exists');
+  assert.ok(pkg.devDependencies?.['typescript-compat'], 'typescript-compat must stay installed while the shim exists');
+  assert.match(
+    readFileSync('eslint.config.mjs', 'utf8'),
+    /typescript-compat/,
+    'eslint.config.mjs must keep loading the TS 6 compiler for typescript-eslint',
+  );
+
+  // The failure this guards against is silent: `npm ci` is the first CI step, so
+  // a broken lock stops the workflow before a single test can explain itself.
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+  assert.ok(
+    lock.packages?.['node_modules/typescript-compat'],
+    'package-lock.json must resolve the typescript-compat alias npm ci installs',
+  );
 });
 
 test('the repository root holds no stray reports', () => {

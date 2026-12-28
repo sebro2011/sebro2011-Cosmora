@@ -3,6 +3,34 @@
 Newest first. Every entry states what changed, which files, and how it was verified.
 Nothing here is a plan; if it was not executed it is not listed.
 
+## 2026-12-28 — `npm ci` was failing CI before the first test ran
+
+### What changed
+
+- The first CI run of this branch (job `lint · test · build · audit`, run
+  `52240162313`) failed after 8 s at **Install (lockfile-exact)**:
+  `npm ci` hits `ERESOLVE` because `typescript-eslint@8` declares
+  `peer typescript ">=4.8.4 <6.1.0"` while this repository runs TypeScript 7.
+  Every local install had passed `--legacy-peer-deps` by hand, so the flag was
+  never part of the tree — exactly the kind of failure a CI gate exists to find.
+- `.npmrc` now sets `legacy-peer-deps=true` and says why. It is paired with the
+  existing `typescript-compat` devDependency (TypeScript 6 under an alias) and
+  the `eslint.config.mjs` shim that hands that compiler to typescript-eslint, so
+  `tsc` stays on TypeScript 7 while the linter runs on the TS 6 API.
+- `scripts/test-hygiene.mjs` asserts the three stay together (`.npmrc`, the
+  devDependency, the shim) and that `package-lock.json` resolves the alias, so
+  removing one of them fails a test instead of CI. The Python job
+  (`python · COSMORA_AI_v3`) passed on that same run in 56 s.
+
+### Verified
+
+- `npm ci --no-audit --no-fund` — clean, 851 packages, from the committed lock.
+- `npx eslint 'src/**/*.{ts,tsx}'` on that fresh install — clean (the shim still
+  loads TypeScript 6 for typescript-eslint).
+- `npm run test:hygiene` — 9 pass / 0 fail.
+
+---
+
 ## 2026-12-27 — Lint is a gate, device mode is explicit, and the test record is checkable
 
 ### What changed
