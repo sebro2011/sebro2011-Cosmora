@@ -6,7 +6,6 @@ import {
 } from 'lucide-react';
 import ScienceReels from './ScienceReels';
 import YouTubePlayer from './YouTubePlayer';
-import { CommunityActions, ReportButton, useCommunity } from './CommunityTools';
 import type { SpaceVideo, SpaceVideoCategory, SpaceVideoResponse } from './types';
 import { withRetry } from '../../lib/retry';
 import { FEED_REQUEST_TIMEOUT_MS, FEED_RETRY } from './feedPolicy';
@@ -308,11 +307,9 @@ export default function SpaceShortsPage() {
     lastCard.current?.focus();
   };
   const [selected, setSelected] = useState<SpaceVideo | null>(null);
-  const [reportVideo, setReportVideo] = useState<SpaceVideo | null>(null);
   const request = useRef<AbortController | null>(null);
   const galleryPlayer = useRef<HTMLDivElement>(null);
   const shortPanel = useRef<HTMLDivElement>(null);
-  const community = useCommunity();
   const externalPlayer = !!selected || shortPlayerOpen;
   const showReels = (tab === 'all' || tab === 'shorts') && !externalPlayer;
   // The packaged clips are older footage, so they follow the newest-first feed.
@@ -323,7 +320,7 @@ export default function SpaceShortsPage() {
     request.current?.abort();
     const controller = new AbortController(); request.current = controller;
     setLoading(true); setLoadingMore(false); setError(''); setMoreError(''); setData(null);
-    setIndex(0); setSelected(null); setShortPlayerOpen(false); setReportVideo(null);
+    setIndex(0); setSelected(null); setShortPlayerOpen(false);
     // The first page gets one silent retry: a dropped packet, a cold function or a
     // 30-second upstream stall is not a reason to show a dead library to the viewer.
     withRetry(
@@ -427,7 +424,6 @@ export default function SpaceShortsPage() {
           </select>
         </div>}
       </div>
-      <CommunityActions community={community} reportVideo={reportVideo} clearReport={() => setReportVideo(null)} onUpdated={() => { if (tab === 'all' || tab === 'community') setRetry((value) => value + 1); }} />
       <section id="ss-results-panel" role="tabpanel" className="ss-results" aria-labelledby={`ss-tab-${tab}`} aria-busy={loading || loadingMore}>
         <div className="ss-section-heading">
           <div><p className="ss-section-eyebrow">{tab === 'shorts' ? t('ssFeed') : t('ssBrowse')}</p><h2 id="ss-section-title">{t(heading)}</h2></div>
@@ -435,9 +431,9 @@ export default function SpaceShortsPage() {
         </div>
         {tab === 'nasa' && <p className="ss-section-note">{t('sfNasaHint')}</p>}
         {data?.source === 'curated' && <StarterNotice reason={data.reason} />}
-        {data?.communityUnavailable && <div className="ss-notice" role="status"><Info size={16} aria-hidden="true" /> {community.configuration === 'disabled' ? t('sfCommunityUnavailable') : t('sfCommunityFeedUnavailable')}</div>}
+        {data?.communityUnavailable && <div className="ss-notice" role="status"><Info size={16} aria-hidden="true" /> {t('sfCommunityFeedUnavailable')}</div>}
         {loading && <div className="ss-skeleton-grid" role="status" aria-label={t('sfSkeleton')}><span className="sr-only">{t('ssLoading')}</span>{Array.from({ length: 6 }, (_, item) => <div className="ss-skeleton-card" key={item}><span /><i /><i /></div>)}</div>}
-        {!loading && error && <div className="ss-empty" role="alert"><Info size={24} aria-hidden="true" /><p>{error === 'rate-limit' ? t('ssRateError') : error === 'network' ? t('ssTimeout') : tab === 'community' ? (community.configuration === 'disabled' ? t('sfCommunityUnavailable') : t('sfCommunityFeedUnavailable')) : t('ssError')}</p><button className="ss-secondary-action" type="button" onClick={() => setRetry((value) => value + 1)}>{t('ssRetry')}</button></div>}
+        {!loading && error && <div className="ss-empty" role="alert"><Info size={24} aria-hidden="true" /><p>{error === 'rate-limit' ? t('ssRateError') : error === 'network' ? t('ssTimeout') : tab === 'community' ? t('sfCommunityFeedUnavailable') : t('ssError')}</p><button className="ss-secondary-action" type="button" onClick={() => setRetry((value) => value + 1)}>{t('ssRetry')}</button></div>}
         {!loading && !error && data && !items.length && <div className="ss-empty" role="status"><Search size={24} aria-hidden="true" /><h3>{t(tab === 'community' ? 'sfCommunityEmpty' : 'ssEmpty')}</h3><p>{t(tab === 'community' ? 'sfCommunityEmptyBody' : 'ssEmptyBody')}</p></div>}
         {!loading && !error && tab === 'shorts' && items.length > 0 && <div ref={shortPanel}><ShortsFeed items={items} index={index} setIndex={setIndex} playerOpen={shortPlayerOpen} setPlayerOpen={setShortPlayerOpen} /></div>}
         {!loading && !error && tab !== 'shorts' && selected && (
@@ -464,7 +460,7 @@ export default function SpaceShortsPage() {
           </div>
           <div className="ss-gallery-player-content">
             <div className={selected.portraitVerified ? 'ss-portrait-frame' : 'ss-landscape-frame'}><YouTubePlayer key={selected.id} video={selected} /></div>
-            <div className="ss-gallery-player-copy"><h3>{selected.title}</h3><Channel video={selected} /><p>{selected.description}</p><div className="ss-story-links"><WatchLink video={selected} /><SourceLink video={selected} />{selected.communityId && <ReportButton onClick={() => setReportVideo(selected)} />}</div><p className="ss-player-instructions">{t(selected.communityId ? 'sfReviewNote' : 'ssPlayerHelp')}</p>
+            <div className="ss-gallery-player-copy"><h3>{selected.title}</h3><Channel video={selected} /><p>{selected.description}</p><div className="ss-story-links"><WatchLink video={selected} /><SourceLink video={selected} /></div><p className="ss-player-instructions">{t(selected.communityId ? 'sfReviewNote' : 'ssPlayerHelp')}</p>
               {related.length > 0 && <div className="ss-related"><h4>{t('sfRelated')}</h4>{related.map((video) => <button key={video.id} type="button" onClick={() => setSelected(video)}><Thumbnail video={video} /><span>{video.title}<small>{video.channelTitle || t('ssPublisherUnknown')}</small></span><ChevronRight size={15} aria-hidden="true" /></button>)}</div>}
             </div>
           </div>

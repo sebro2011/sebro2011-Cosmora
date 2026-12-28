@@ -6,7 +6,7 @@ NOVA uses a same-origin chat API: `POST /api/nova/chat`. Vercel serves the share
 
 Every NOVA chat POST alias (`/api/nova/chat`, `/api/chat`, `/api/openrouter/chat`, and `/api/nasa-ai`) requires a valid Supabase Auth access token. The server verifies it with Supabase Auth before chat validation or provider/local-engine work; it never trusts a client-supplied user ID or unverified token claims. This applies to Auto, Local, Gemini, OpenRouter, and Arena. Missing or invalid sessions receive `401`; unavailable or invalid server-side Supabase auth configuration receives `503`.
 
-The Workspace client reads the active session and sends its token only as `Authorization: Bearer …`, never in the JSON body. Configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (or the documented legacy anon-key name) for sign-in. Chat authentication uses the public/publishable key, not a service-role key.
+The NOVA chat routes are bearer-token gated: the server verifies the token with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (or the documented legacy anon-key name) and never uses the service-role key for that check. The workspace does not call these routes — it has no account and answers from the bundled engine on this device.
 
 ## Provider modes
 
@@ -23,7 +23,7 @@ The UI receives only provider availability flags from `GET /api/nova/config`; it
 
 ### Local development
 
-Copy `.env.example` to an ignored `.env` file. Configure Supabase Auth for Workspace sign-in, then add one or more server-only provider keys if you want hosted models:
+Copy `.env.example` to an ignored `.env` file. The workspace itself runs on this device and has no sign-in, so a Supabase project is only needed for the owner-gated L.I.F.E. API (`/api/life/*`). Add one or more server-only provider keys if you want hosted models:
 
 ```dotenv
 SUPABASE_URL="https://your-project.supabase.co"
@@ -32,11 +32,11 @@ GEMINI_API_KEY="your-gemini-key"
 OPENROUTER_API_KEY="your-openrouter-key"
 ```
 
-Do not add `VITE_` or `NEXT_PUBLIC_` prefixes to server-only provider keys. Restart `npm run dev` after changing the environment. Provider keys are optional: signed-in users can still use Local and Auto modes with the bundled engine. Supabase Auth configuration is required for every NOVA chat mode.
+Do not add `VITE_` or `NEXT_PUBLIC_` prefixes to server-only provider keys. Restart `npm run dev` after changing the environment. Provider keys are optional: the workspace answers from the bundled engine either way. The NOVA chat endpoints are still bearer-token gated server-side; the workspace does not call them, because it has no account to present.
 
 ### Vercel
 
-In **Vercel → Project → Settings → Environment Variables**, configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for Workspace sign-in, and add `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or both when you want hosted providers. Keep provider keys server-side; never put them in client-side code, browser storage, or frontend-prefixed variables. After changing environment variables, redeploy so the new function runtime receives them.
+In **Vercel → Project → Settings → Environment Variables**, configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` only if you run the L.I.F.E. API, and add `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or both when you want hosted providers for the server routes. Keep provider keys server-side; never put them in client-side code, browser storage, or frontend-prefixed variables. After changing environment variables, redeploy so the new function runtime receives them.
 
 ## Models and routing
 

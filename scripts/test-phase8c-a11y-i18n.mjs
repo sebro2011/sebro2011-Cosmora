@@ -139,13 +139,15 @@ test('HIST-3: TopBar and ExploreApp localize Breadcrumb aria-label across en/si/
   }
 });
 
-test('HIST-4: wsFieldSeeing (si/ta) and sfUrl (ta) are natively translated with exact 100% en/si/ta key parity', () => {
+test('HIST-4: wsFieldSeeing is natively translated, with exact 100% en/si/ta key parity', () => {
   assert.match(siTranslation.wsFieldSeeing, /[\u0D80-\u0DFF]/, 'si wsFieldSeeing uses Sinhala script');
   assert.match(taTranslation.wsFieldSeeing, /[\u0B80-\u0BFF]/, 'ta wsFieldSeeing uses Tamil script');
-  assert.match(taTranslation.sfUrl, /[\u0B80-\u0BFF]/, 'ta sfUrl uses Tamil script');
   assert.notEqual(siTranslation.wsFieldSeeing, 'Seeing');
   assert.notEqual(taTranslation.wsFieldSeeing, 'Seeing');
-  assert.notEqual(taTranslation.sfUrl, 'YouTube URL');
+  // `sfUrl` used to be pinned here as the sample of a translated feed string.
+  // The upload form it belonged to needed an account, so it was removed with
+  // the sign-in UI; the parity check below is what keeps translations honest.
+  assert.equal('sfUrl' in taTranslation, false, 'the retired upload copy is gone from every locale');
 
   const enKeys = Object.keys(enTranslation).sort();
   const siKeys = Object.keys(siTranslation).sort();

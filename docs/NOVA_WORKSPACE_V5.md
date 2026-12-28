@@ -162,23 +162,21 @@ all-failed 502, validation, caching, arXiv parsing and the rate limit.
 outbound link safety, honest empty/error states with a working retry, and the
 grounded Ask NOVA hand-off.
 
-## 3b. Chat without an account
+## 3b. Chat, with no account at all
 
-`/chat` is no longer wrapped in `RequireAuth`. The session state decides where a
-thread lives:
+`/chat` is not wrapped in `RequireAuth` and there is no account to gate it. Every
+thread lives in `localStorage` (`nova_local_chat_v1`), and the surface says so:
 
 | State | Storage | What the surface says |
 | --- | --- | --- |
-| Signed in | Supabase (`conversations` / `messages`, RLS) | normal, with sync badge |
-| Signed out / cloud unconfigured | localStorage (`nova_local_chat_v1`) | "This device only" + a sign-in link |
+| Always | localStorage (`nova_local_chat_v1`) | "This device only" |
 
-- The guest store is versioned, capped (40 conversations, 800 messages) and
-  validated on read; a corrupt payload is ignored rather than repaired in place.
+- The store is versioned, capped (40 conversations, 800 messages) and validated
+  on read; a corrupt payload is ignored rather than repaired in place.
 - A failed device write marks the bubble "not saved" — it never pretends.
-- Signing in does **not** silently merge guest rows; the copy says threads stay
-  in this browser until you sign in, and no upload happens automatically.
-- The dashboard composer no longer detours to `/profile` for guests: a prompt is
-  queued and delivered to `/chat` exactly as it is for a signed-in reader.
+- There is no sign-in, so nothing merges, uploads or syncs. Copy and export are
+  the ways to take a thread somewhere else.
+- The dashboard composer queues a prompt and delivers it to `/chat` exactly once.
 
 ## 4. UI/UX
 
