@@ -1,26 +1,21 @@
 /**
- * Account chip for the top bar.
+ * Device chip for the top bar.
  *
- * Signed out it is a single "Sign in" link. Signed in it opens a small menu with
- * the account identity, the profile screen and sign-out — nothing else, because
- * nothing else exists yet.
+ * There are no accounts, so there is nothing to sign in to and nothing to sign
+ * out of: the chip opens a two-item menu that names where the data lives and
+ * links to the screen that can export, import or delete it.
+ *
+ * History: this used to be an account menu — "Sign in" when signed out, the
+ * account's email and a sign-out item when signed in.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LogIn, LogOut, UserRound } from 'lucide-react';
+import { HardDrive, UserRound } from 'lucide-react';
 import { Link } from '../app/router';
 import { useEscape } from '../app/hooks';
-import { useOptionalAuth } from './AuthProvider';
-
-function initials(email: string | null): string {
-  if (!email) return 'N';
-  const name = email.split('@')[0] || 'N';
-  return name.slice(0, 1).toUpperCase();
-}
 
 export default function AccountMenu({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation();
-  const auth = useOptionalAuth();
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -47,25 +42,6 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
     }
   }, [open]);
 
-  if (!auth || auth.status === 'unconfigured' || auth.status === 'loading') {
-    // No account affordance without a cloud: a disabled chip would be noise.
-    return null;
-  }
-
-  if (auth.status !== 'signed-in' || !auth.user) {
-    return (
-      <Link
-        to="/profile"
-        className="nova-btn nova-btn--secondary"
-        style={{ height: '2rem', paddingInline: compact ? '0.5rem' : '0.625rem' }}
-      >
-        <LogIn size={14} strokeWidth={1.9} aria-hidden="true" />
-        {compact ? null : <span className="text-[12px]">{t('wsAuthSignIn')}</span>}
-        {compact ? <span className="sr-only">{t('wsAuthSignIn')}</span> : null}
-      </Link>
-    );
-  }
-
   return (
     <div className="relative" ref={menuRef}>
       <button
@@ -75,35 +51,38 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={`${t('wsAccount')} — ${auth.user.email ?? ''}`}
+        aria-label={t('wsDeviceChipHint')}
         onClick={() => setOpen((value) => !value)}
       >
         <span
-          className="grid h-6 w-6 place-items-center rounded-full text-[11px] font-semibold"
+          className="grid h-6 w-6 place-items-center rounded-full"
           style={{
             background: 'color-mix(in srgb, var(--color-ws-accent) 22%, transparent)',
             color: 'var(--color-ws-accent-ink)',
           }}
           aria-hidden="true"
         >
-          {initials(auth.user.email)}
+          <HardDrive size={13} strokeWidth={1.9} />
         </span>
+        {compact ? null : (
+          <span className="hidden text-[12px] sm:inline">{t('wsDeviceChip')}</span>
+        )}
       </button>
 
       {open ? (
         <div
           id={menuId}
           role="menu"
-          aria-label={t('wsAccount')}
+          aria-label={t('wsDeviceChip')}
           className="absolute right-0 top-[calc(100%+0.375rem)] z-50 w-64 overflow-hidden rounded-xl border border-ws-line bg-ws-surface p-1.5"
           style={{ boxShadow: 'var(--ws-shadow-2)' }}
         >
           <div className="px-2.5 py-2">
             <p className="text-[11px] uppercase tracking-[0.14em] text-ws-text-3">
-              {t('wsSignedInAs')}
+              {t('wsProfileDeviceTitle')}
             </p>
-            <p className="mt-0.5 truncate text-[12.5px] text-ws-text" dir="ltr">
-              {auth.user.email}
+            <p className="mt-0.5 text-[12.5px] leading-relaxed text-ws-text-2">
+              {t('wsDeviceChipHint')}
             </p>
           </div>
           <hr className="nova-divider" />
@@ -119,21 +98,6 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
             </span>
             <span className="nova-nav-item__label">{t('wsManageProfile')}</span>
           </Link>
-          <button
-            type="button"
-            role="menuitem"
-            className="nova-nav-item w-full"
-            onClick={async () => {
-              close();
-              await auth.signOut();
-            }}
-            style={{ height: '2.25rem' }}
-          >
-            <span className="nova-nav-item__icon">
-              <LogOut size={14} strokeWidth={1.8} aria-hidden="true" />
-            </span>
-            <span className="nova-nav-item__label">{t('wsSignOut')}</span>
-          </button>
         </div>
       ) : null}
     </div>

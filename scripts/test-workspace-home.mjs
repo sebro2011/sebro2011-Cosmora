@@ -12,24 +12,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
-const SESSION = {
-  user: { id: 'user-1', email: 'ada@example.com', email_confirmed_at: '2026-01-01T00:00:00.000Z' },
-};
-
-const PROFILE = {
-  id: 'user-1',
-  display_name: 'Ada',
-  locale: 'en',
-  theme: 'system',
-  reduce_motion: false,
-  high_contrast: false,
-  sidebar_collapsed: false,
-  font_scale: 1,
-  preferred_provider: 'auto',
-  default_surface: 'home',
-  created_at: '2026-01-01T00:00:00.000Z',
-  updated_at: '2026-01-01T00:00:00.000Z',
-};
 
 function installDom() {
   const dom = new JSDOM('<!doctype html><html lang="en"><body><div id="root"></div></body></html>', {
@@ -87,13 +69,6 @@ function stubFetch({ feeds = null } = {}) {
         if (target.includes(path)) return json(body);
       }
     }
-    if (target.includes('/api/workspace/config')) {
-      return json({
-        enabled: true,
-        url: 'https://project.supabase.co',
-        publishableKey: 'sb_publishable_test_key_123456',
-      });
-    }
     if (target.includes('/api/nova/config')) {
       return json({
         providers: { auto: true, local: true, gemini: true, openrouter: false, arena: false },
@@ -114,35 +89,7 @@ function json(body, status = 200) {
   };
 }
 
-function createFakeClient() {
-  const client = {
-    auth: {
-      getSession: async () => ({ data: { session: SESSION }, error: null }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-      signInWithPassword: async () => ({ data: { session: SESSION }, error: null }),
-      signUp: async () => ({ data: { user: SESSION.user, session: null }, error: null }),
-      signOut: async () => ({ error: null }),
-      resetPasswordForEmail: async () => ({ error: null }),
-      updateUser: async () => ({ error: null }),
-      resend: async () => ({ error: null }),
-    },
-    from: () => ({
-      select: () => ({
-        eq: () => ({
-          maybeSingle: async () => ({ data: { ...PROFILE }, error: null }),
-          single: async () => ({ data: { ...PROFILE }, error: null }),
-          then: (onFulfilled) => Promise.resolve({ data: [{ ...PROFILE }], error: null }).then(onFulfilled),
-        }),
-      }),
-      insert: () => ({ select: () => ({ single: async () => ({ data: { ...PROFILE }, error: null }) }) }),
-    }),
-    rpc: async () => ({ error: null }),
-    storage: { from: () => ({ upload: async () => ({ error: null }), remove: async () => ({ error: null }) }) },
-  };
-  return client;
-}
-
-async function mountHome({ client } = {}) {
+async function mountHome() {
   const React = (await import('react')).default;
   const { act } = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -168,7 +115,7 @@ async function mountHome({ client } = {}) {
             null,
             React.createElement(
               AuthProvider,
-              { createClient: async () => (client === undefined ? createFakeClient() : client) },
+              null,
               React.createElement(HomeSurface),
             ),
           ),
@@ -246,7 +193,7 @@ test('the greeting, subtitle and composer are on the page', async () => {
     stubFetch();
     const app = await mountHome();
     assert.match(app.text(), /Good (morning|afternoon|evening)/);
-    assert.match(app.text(), /Your astronomy workspace/);
+    assert.match(app.text(), /science guide on this device/, 'the device subtitle names the local engine');
     const composer = document.querySelector('#nova-home-prompt');
     assert.ok(composer, 'a composer input exists');
     assert.match(composer.getAttribute('placeholder'), /Ask NOVA about the sky/);
@@ -297,50 +244,31 @@ test('ambient video supports pause, playback failure, and a reduced-motion poste
   }
 });
 
-test('the thinking picker lists all five levels in order and remembers the choice', async () => {
+test('the composer offers no provider reasoning ladder on a device workspace', async () => {
   const dom = installDom();
   try {
     stubFetch();
     const app = await mountHome();
 
+    // Thinking levels describe what an online provider does with a prompt. With
+    // no provider there is nothing to promise, so the picker is not drawn and
+    // the composer says which engine answers instead.
     const trigger = [...document.querySelectorAll('button')].find((button) =>
       (button.getAttribute('aria-label') || '').startsWith('Thinking level'),
     );
-    assert.ok(trigger, 'the composer carries a thinking picker');
-    assert.match(trigger.textContent || '', /Auto/);
-
-    await app.act(async () => {
-      trigger.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    });
-
-    const options = [...document.querySelectorAll('[role="option"]')];
-    assert.equal(options.length, 5, 'all five rungs are offered');
-    assert.deepEqual(
-      options.map((option) =>
-        (option.querySelector('.nova-thinking__option-label')?.textContent || '')
-          .replace(/[·●]/g, '')
-          .trim(),
-      ),
-      ['Auto', 'Flash', 'Flash thinking', 'Thinking', 'Deep thinking'],
-      'the ladder is ordered auto → deep',
-    );
-    assert.equal(options[0].getAttribute('aria-selected'), 'true', 'auto is the default');
-
-    await app.act(async () => {
-      options[4].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    });
-    await settle(app.act, 40);
-
-    assert.equal(window.localStorage.getItem('nova_thinking_level_v1'), 'deep-thinking');
-    assert.match(trigger.textContent || '', /Deep thinking/);
-    assert.equal(document.querySelectorAll('[role="option"]').length, 0, 'the list closes after choosing');
+    assert.equal(trigger, undefined, 'no thinking picker without a provider');
+    assert.match(app.text(), /science guide on this device/, 'the engine is named on the page');
+    // The level is still remembered for the day a provider returns, but the
+    // composer never offers to change it here.
+    assert.equal(window.localStorage.getItem('nova_thinking_level_v1'), 'auto');
+    assert.equal(document.querySelector('[role="listbox"]'), null, 'no ladder is rendered');
     await app.unmount();
   } finally {
     dom.window.close();
   }
 });
 
-test('a starter chosen on Home carries its thinking level into the chat queue', async () => {
+test('a starter chosen on Home queues its prompt for the chat route', async () => {
   const dom = installDom();
   try {
     stubFetch();
@@ -358,7 +286,8 @@ test('a starter chosen on Home carries its thinking level into the chat queue', 
 
     assert.equal(window.location.pathname, '/chat');
     assert.match(window.sessionStorage.getItem('nova_pending_prompt') || '', /Artemis/);
-    assert.equal(window.sessionStorage.getItem('nova_pending_thinking'), 'thinking');
+    // The device engine has one mode, so no thinking level is queued.
+    assert.equal(window.sessionStorage.getItem('nova_pending_thinking'), null);
     await app.unmount();
   } finally {
     dom.window.close();

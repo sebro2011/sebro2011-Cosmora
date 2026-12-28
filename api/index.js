@@ -12161,8 +12161,8 @@ function createMarsPhotosRouter({ fetchImpl = globalThis.fetch, getKey = () => p
   return router;
 }
 
-// server/workspaceConfig.ts
-import { Router as Router5 } from "express";
+// server/workspaceChatAuth.ts
+import { createClient as createClient2 } from "@supabase/supabase-js";
 
 // server/workspaceCloudConfig.ts
 function isPublishableKey2(key2) {
@@ -12196,15 +12196,7 @@ function readWorkspaceCloudConfig(env = process.env) {
   return { enabled: true, url: parsed.origin, publishableKey };
 }
 
-// server/workspaceConfig.ts
-var workspaceConfigRouter = Router5();
-workspaceConfigRouter.get("/config", (_req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  res.json(readWorkspaceCloudConfig());
-});
-
 // server/workspaceChatAuth.ts
-import { createClient as createClient2 } from "@supabase/supabase-js";
 var AUTH_REQUIRED = {
   ok: false,
   status: 401,
@@ -21942,7 +21934,7 @@ function createLifeRouter({
 }
 
 // server/guardian/routes.ts
-import { Router as Router6 } from "express";
+import { Router as Router5 } from "express";
 
 // server/guardian/breaker.ts
 var DEFAULT_BREAKER_CONFIG = {
@@ -23119,7 +23111,7 @@ function failure(res, status, code, message) {
   res.status(status).json({ ok: false, code, error: message });
 }
 function createGuardianRouter(runtime) {
-  const router = Router6();
+  const router = Router5();
   const { store, monitor, recovery, env, now } = runtime;
   router.use((_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
@@ -23784,7 +23776,7 @@ var package_default = {
     start: "tsx server.ts",
     "test:v4": "node --import tsx --test --test-force-exit scripts/test-v4.mjs scripts/test-lab-integration.mjs",
     "test:v4:browser": "node scripts/e2e/v4.mjs",
-    test: "npm run lint && npm run test:device-auth && npm run test:v4 && npm run test:3d-foundation && npm run test:hero-earth && npm run test:lab-3d && npm run test:spacecraft-ar && npm run test:exoplanet-final3d && npm run test:phase4-webgl-perf && npm run test:phase4-2-remediation && npm run test:phase5 && npm run test:phase6 && npm run test:phase7 && npm run test:phase7-1 && npm run test:phase8a && npm run test:phase8b && npm run test:phase8c && npm run test:phase8d && npm run test:phase8e && npm run test:stats && npm run test:method-consistency && npm run test:api-routes && npm run test:apod && npm run test:earth && npm run test:earth-v2 && npm run test:earth-space-apps && npm run test:nova-chat && npm run test:nova-local-inference && npm run test:nova-diagnostics && npm run test:nova-resilience && npm run test:nova-routes && npm run test:home-cards && npm run test:earth-rate-memory && npm run test:hygiene && npm run test:docs-links && npm run test:any-budget && npm run test:security-headers && npm run test:process-guards && npm run test:space-videos && npm run test:youtube-meta && npm run test:cosmovision && npm run test:resilience && npm run test:charts && npm run test:brand && npm run test:design && npm run test:space-news && npm run test:community && npm run test:ai-viewer && npm run test:update-viewer && npm run test:welcome && npm run test:earth-server && npm run test:earth-analyst && npm run test:earth-analyst-ui && npm run test:space-build-security && npm run test:security-performance && npm run test:workspace && npm run test:science-labs && npm run test:lab-ux && npm run test:voice && npm run test:lang-sync && npm run test:speculation-rules && npm run test:nova-eval && npm run test:community-ui && npm run test:quiz-lang && npm run test:nasa && npm run test:orbital-tracker && npm run test:a11y && npm run test:contrast && npm run test:focus-trap && npm run test:rate-limit && npm run test:fleet-rate-limit && npm run test:postgrest && npm run test:guardian && npm run test:forge && npm run test:reality-fork && npm run test:reality-lab && npm run test:reality-lab-ui && npm run test:lazy-retry && npm run test:test-results",
+    test: "npm run lint && npm run test:device-auth && npm run test:cloud-export && npm run test:v4 && npm run test:3d-foundation && npm run test:hero-earth && npm run test:lab-3d && npm run test:spacecraft-ar && npm run test:exoplanet-final3d && npm run test:phase4-webgl-perf && npm run test:phase4-2-remediation && npm run test:phase5 && npm run test:phase6 && npm run test:phase7 && npm run test:phase7-1 && npm run test:phase8a && npm run test:phase8b && npm run test:phase8c && npm run test:phase8d && npm run test:phase8e && npm run test:stats && npm run test:method-consistency && npm run test:api-routes && npm run test:apod && npm run test:earth && npm run test:earth-v2 && npm run test:earth-space-apps && npm run test:nova-chat && npm run test:nova-local-inference && npm run test:nova-diagnostics && npm run test:nova-resilience && npm run test:nova-routes && npm run test:home-cards && npm run test:earth-rate-memory && npm run test:hygiene && npm run test:docs-links && npm run test:any-budget && npm run test:security-headers && npm run test:process-guards && npm run test:space-videos && npm run test:youtube-meta && npm run test:cosmovision && npm run test:resilience && npm run test:charts && npm run test:brand && npm run test:design && npm run test:space-news && npm run test:community && npm run test:ai-viewer && npm run test:update-viewer && npm run test:welcome && npm run test:earth-server && npm run test:earth-analyst && npm run test:earth-analyst-ui && npm run test:space-build-security && npm run test:security-performance && npm run test:workspace && npm run test:science-labs && npm run test:lab-ux && npm run test:voice && npm run test:lang-sync && npm run test:speculation-rules && npm run test:nova-eval && npm run test:community-ui && npm run test:quiz-lang && npm run test:nasa && npm run test:orbital-tracker && npm run test:a11y && npm run test:contrast && npm run test:focus-trap && npm run test:rate-limit && npm run test:fleet-rate-limit && npm run test:postgrest && npm run test:guardian && npm run test:forge && npm run test:reality-fork && npm run test:reality-lab && npm run test:reality-lab-ui && npm run test:lazy-retry && npm run test:test-results",
     "test:e2e": "node scripts/e2e/run-browser-qa.mjs",
     screenshots: "node scripts/screenshots.mjs",
     "test:phase8a": "node --import tsx --test --test-force-exit scripts/test-phase8a-security-e2e.mjs",
@@ -23850,7 +23842,7 @@ var package_default = {
     "test:design": "node --import tsx --test --test-force-exit scripts/test-design-tokens.mjs && node --import tsx --test --test-force-exit scripts/test-liquid-glass.mjs && node --import tsx --test --test-force-exit scripts/test-phase3-ui.mjs",
     "test:brand": "node --import tsx --test --test-force-exit scripts/test-brand.mjs",
     "test:welcome": "node --import tsx --test scripts/test-welcome-screen.mjs && node --import tsx --test --test-force-exit scripts/test-welcome-screen-dom.mjs",
-    "test:workspace": "node --import tsx --test --test-force-exit scripts/test-workspace-shell.mjs && node --import tsx --test --test-force-exit scripts/test-workspace-dom.mjs && npm run test:workspace-sql && npm run test:workspace-auth && npm run test:workspace-sync && npm run test:workspace-import && npm run test:workspace-cloud-config && npm run test:workspace-config && npm run test:workspace-security && npm run test:workspace-home && npm run test:workspace-news && npm run test:workspace-chat && npm run test:nova-retrieval && npm run test:workspace-settings && npm run test:workspace-search && npm run test:workspace-astronomy && npm run test:workspace-modules && npm run test:workspace-intelligence && npm run test:life",
+    "test:workspace": "node --import tsx --test --test-force-exit scripts/test-workspace-shell.mjs && node --import tsx --test --test-force-exit scripts/test-workspace-dom.mjs && npm run test:workspace-sql && npm run test:workspace-auth && npm run test:workspace-import && npm run test:workspace-security && npm run test:workspace-home && npm run test:workspace-news && npm run test:workspace-chat && npm run test:nova-retrieval && npm run test:workspace-settings && npm run test:workspace-search && npm run test:workspace-astronomy && npm run test:workspace-modules && npm run test:workspace-intelligence && npm run test:life",
     "test:workspace-astronomy": "node --import tsx --test --test-force-exit scripts/test-workspace-astronomy.mjs",
     "test:workspace-auth": "node --import tsx --test --test-force-exit scripts/test-workspace-auth.mjs",
     "train:science": "node scripts/science/train.mjs",
@@ -23859,8 +23851,6 @@ var package_default = {
     "test:workspace-modules": "node --import tsx --test --test-force-exit scripts/test-workspace-modules.mjs",
     "test:workspace-intelligence": "node --import tsx --test --test-force-exit scripts/test-workspace-intelligence.mjs",
     "test:workspace-news": "node --import tsx --test --test-force-exit scripts/test-workspace-news.mjs",
-    "test:workspace-cloud-config": "node --import tsx --test scripts/test-workspace-cloud-config.mjs",
-    "test:workspace-config": "node --import tsx --test --test-force-exit scripts/test-workspace-config.mjs",
     "test:life": "npm run test:life-auth && npm run test:life-runtime && npm run test:life-memory && npm run test:life-orchestration && npm run test:life-api && npm run test:life-sql",
     "test:life-auth": "node --experimental-strip-types --test scripts/test-life-auth.mjs",
     "test:life-api": "node --import tsx --test --test-force-exit scripts/test-life-api.mjs",
@@ -23873,7 +23863,6 @@ var package_default = {
     "test:workspace-settings": "node --import tsx --test --test-force-exit scripts/test-workspace-settings.mjs",
     "test:workspace-security": "node --import tsx --test --test-force-exit scripts/test-workspace-security.mjs",
     "test:workspace-sql": "node --import tsx --test scripts/test-workspace-sql.mjs",
-    "test:workspace-sync": "node --import tsx --test scripts/test-workspace-sync.mjs",
     "verify:earth": "node --import tsx scripts/verify-earth-services.mjs",
     "verify:explore": "node --import tsx scripts/verify-explore-destinations.mjs",
     "test:guardian": "node --import tsx --test --test-force-exit scripts/test-guardian-core.mjs && node --import tsx --test --test-force-exit scripts/test-guardian-monitor.mjs && node --import tsx --test --test-force-exit scripts/test-guardian-ui.mjs",
@@ -23894,7 +23883,8 @@ var package_default = {
     "test:device-auth": "node --import tsx --test --test-force-exit scripts/test-device-auth.mjs",
     "test:postgrest": "node --import tsx --test --test-force-exit scripts/test-local-postgrest.mjs",
     "test:fleet-rate-limit": "node --import tsx --test --test-force-exit scripts/test-fleet-rate-limit.mjs",
-    "smoke:space-ui": "node scripts/smoke-space-ui.mjs"
+    "smoke:space-ui": "node scripts/smoke-space-ui.mjs",
+    "test:cloud-export": "node --import tsx --test --test-force-exit scripts/test-cloud-export.mjs"
   },
   dependencies: {
     "@fontsource-variable/inter": "^5.3.0",
@@ -24038,7 +24028,6 @@ app.use("/api/youtube/meta", rateLimit3({ windowMs: 6e4, max: 30, keyPrefix: "yo
 app.use("/api/translate", rateLimit3({ windowMs: 6e4, max: 15, keyPrefix: "translate" }));
 app.use("/api/mars", rateLimit3({ windowMs: 6e4, max: 60, keyPrefix: "mars-photos" }));
 app.use("/api/community", rateLimit3({ windowMs: 6e4, max: 20, keyPrefix: "community" }));
-app.use("/api/workspace/config", rateLimit3({ windowMs: 6e4, max: 60, keyPrefix: "workspace-config" }));
 var NOVA_CHAT_PATHS = /* @__PURE__ */ new Set(["/api/nova/chat", "/api/chat", "/api/openrouter/chat", "/api/nasa-ai"]);
 var novaChatLimiter = rateLimit3({
   windowMs: 6e4,
@@ -24248,7 +24237,6 @@ app.use("/api/observatory", observatory());
 app.use("/api/earth", earthRouter);
 app.use("/api/space-videos", spaceVideosRouter);
 app.use("/api/community", communityVideosRouter);
-app.use("/api/workspace", workspaceConfigRouter);
 app.use("/api/news", spaceNewsRouter);
 app.use("/api/forge", forgeRouter);
 mountGuardian(app);

@@ -13,7 +13,6 @@ means neither was possible from this environment.
 | `GET /api/health` | local | — | — | 200 |
 | `GET /api/nova/config` | env | `no-store` | — | 200 |
 | `GET /api/nova/diagnostics` | env + optional probe | `no-store`, probe throttled | `checkedAt` | 200 with per-provider status; `?probe=1`/`?chat=1` answer 403 (locked) or 401 (no token) without operator credentials |
-| `GET /api/workspace/config` | env | — | — | 200 with booleans only |
 | `GET /api/news/sources` | env | — | — | booleans only |
 
 ## Live measurement — production `7b792bc`, 2026-11-18T10:44Z

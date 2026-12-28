@@ -4,6 +4,11 @@ Date: 2026-11-06 · Scope: every server route, every environment variable, the
 browser bundle, and the failure paths between them. No AI provider, model or
 integration was changed.
 
+> **Partly superseded (2026-12-28).** The workspace is device-only: the cloud
+> workspace (and with it `GET /api/workspace/config`, the outbox and sync) was
+> removed. Read §3.3 and the Supabase row in §1 as history; what the deployment
+> serves now is listed in `docs/nova/API_INVENTORY.md`.
+
 ## 1. Integrations
 
 | Integration | Variables (names only) | Where it runs | Failure mode if absent |
@@ -16,7 +21,7 @@ integration was changed.
 | NASA POWER / GIBS | — | server (`/api/earth/*`) | documented 504 / typed `not-configured` |
 | NASA FIRMS | `FIRMS_MAP_KEY` | server | `{ ok:false, code:'not-configured' }`, never an estimate |
 | YouTube Data API | `YOUTUBE_API_KEY` | server | curated catalogue or 503 |
-| Supabase (auth + data) | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (or legacy `SUPABASE_ANON_KEY`), `SUPABASE_SERVICE_ROLE_KEY` | URL + publishable key via `/api/workspace/config`; service-role key **never leaves the server** | `/api/workspace/config` → `{enabled:false, reason}`; the UI says why |
+| Supabase (community + chat tokens) | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (or legacy `SUPABASE_ANON_KEY`), `SUPABASE_SERVICE_ROLE_KEY` | server only; service-role key **never leaves the server** | the community routes answer `community-unavailable`; the workspace is unaffected because it runs on this device |
 | Vercel platform | `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_GIT_COMMIT_SHA`, `VERCEL_GIT_COMMIT_REF` | server | diagnostics show a shorter deployment block |
 
 ## 2. Environment audit — `npm run audit:env`
@@ -66,7 +71,7 @@ Both now answer JSON: `INVALID_JSON` (400), `PAYLOAD_TOO_LARGE` (413),
 `NOT_FOUND` (404), `INTERNAL_ERROR` (500) — and 5xx never echoes the error
 object, because it can carry provider URLs or headers.
 
-### 3.3 Cloud-config probe (from the previous fix, still relevant)
+### 3.3 Cloud-config probe — **removed on 2026-12-28** (kept as history)
 `/api/workspace/config` is probed with a 15 s timeout (was 8 s, shorter than a
 normal cold start), the failure is no longer memoised for the session, and the
 reason is one of `route-missing` / `server-error` / `invalid-response` /

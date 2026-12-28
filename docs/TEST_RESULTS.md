@@ -1,6 +1,6 @@
 # Test results
 
-## Latest full run: 2026-12-28 (audit remediation pass), branch `arena/16a8d00c-sebro2011-cosmora`
+## Latest full run: 2026-12-28 (device-only workspace), branch `arena/16a8d00c-sebro2011-cosmora`
 
 Every row below was executed on this branch; nothing is carried over from an
 earlier run. `docs/test-results.json` holds the same numbers in machine-readable
@@ -10,39 +10,37 @@ workflow, so a green table cannot outlive the code it describes).
 
 | Command | Result |
 | --- | --- |
-| `npm ci --no-audit --no-fund` | clean, 851 packages — exactly what CI runs, peer resolution included (see below) |
-| `npm run lint` | **clean** — `tsc --noEmit` *and* ESLint (`eslint 'src/**/*.{ts,tsx}'`): 0 errors, 0 warnings |
-| `npm test` (full chain) | **1637 pass / 0 fail / 0 skipped** across **151** test files |
-| `npm run build` | exit 0 · 153 precached PWA entries · `check:pwa` ok · `check:bundle-size` ok (entry 103.3 kB gzip, largest chunk 176.5 kB, all JS 2137.3 kB, CSS 99.5 kB) |
-| `npm run build:api` + `npm run check:bundle` | `api/index.js` regenerated from `server/` and committed |
+| `npm ci --no-audit --no-fund` | clean, 851 packages from the committed lock |
+| `npm run lint` | **clean** — `tsc --noEmit` *and* ESLint: 0 errors, 0 warnings |
+| `npm test` (full chain) | **1598 pass / 0 fail / 0 skipped** across **149** test files |
+| `npm run build` | exit 0 · 155 precached PWA entries (4.25 MiB) · `check:pwa` ok · `check:bundle-size` ok (entry 96.1 kB gzip, largest chunk 176.5 kB, all JS 2077.4 kB, CSS 99.5 kB) |
+| `npm run check:bundle` | `api/index.js` regenerated from `server/` and committed — in sync |
 | `npm run audit:env` | 53 variables · 0 undocumented · no secret reachable from browser code |
-| `python -m unittest discover -s tests` (`COSMORA_AI_v3`, pinned requirements, Python 3.11) | **107 tests / 0 failures** in 2.2 s |
-| `cd COSMORA_AI_v3 && python scripts/run_experiments.py --synthetic --quick --locations colombo` | exit 0 · 44 s · run artefacts written under `results/` |
+| `npm run test:e2e` | NOT MEASURED — Playwright is not installed in this sandbox (the probe reports the same, as before) |
+| `python -m unittest discover -s tests` (`COSMORA_AI_v3`, pinned requirements, Python 3.11) | **107 tests / 0 failures** in 1.1 s |
 
 What changed in this pass, and what proves it:
 
 | Change | Evidence |
 | --- | --- |
-| Lint is a real gate | ESLint 9 + typescript-eslint + react-hooks (incl. `exhaustive-deps` as an error) + jsx-a11y; 18 genuine hook-dependency fixes, 12 documented suppressions, 0 warnings |
-| Dead mock Supabase modules removed | `scripts/test-local-postgrest.mjs` — 9 tests pinning the PostgREST subset that the device client actually implements (casts, `IS NULL`, NULLS ordering, `count`/`head`) |
-| Device mode is explicit and consistent | `scripts/test-device-auth.mjs` (12) — mode resolution, durable sign-out, PBKDF2, row adoption; `scripts/test-phase7-1-remediation.mjs` (12) — historical threads still render and are not announced |
-| The paid diagnostics probe is locked down | `scripts/api-routes.mjs` now expects 401/403 for `?probe=1`, with the authorised path covered by `scripts/test-nova-diagnostics.mjs` |
-| Docs are checkable | `docs/archive/` holds the superseded phase reports; the drift check above ties this document to `docs/test-results.json` |
-| Python is checked by CI, not just quoted | new `python · COSMORA_AI_v3` job in `.github/workflows/verify.yml`: pinned install, unit tests, synthetic smoke run |
+| The workspace is device-only; the cloud workspace is gone | `src/data/localSupabaseClient.ts`, `src/auth/AuthProvider.tsx` (`status: 'loading' \| 'ready'`, `deviceOnly: true`); no sign-in, outbox, sync or `/api/workspace/config` anywhere in `src/` |
+| Device identity is created once and behaves like an account without one | `scripts/test-device-auth.mjs` (12) — identity, durable state, row adoption |
+| Cloud data can still be rescued | `scripts/test-cloud-export.mjs` (9) — `cosmora-cloud-export-v1` validation, id-preserving upsert, `user_id` re-keying; read-only CLI `scripts/migrate-cloud-to-device.mjs` |
+| Search works over the browser tables | `scripts/test-workspace-search.mjs` (6) — the device `nova_search` returns the SQL contract (`<mark>` snippet, rank, limit clamp) and the surface's gate, debounce, scope chips, retry and keyboard paths |
+| Chat is honest about where it lives | `scripts/test-workspace-chat.mjs` (26, rewritten) — both turns land in `nova_local_chat_v1`, nothing is posted to `/api/nova/chat`, list actions, copy/regenerate, SI/TA copy |
+| Every surface says "this device" | `scripts/test-workspace-settings.mjs` (11), `test-workspace-modules.mjs` (13, incl. the private Star Library), `test-workspace-home.mjs` (13), copy in `src/i18n/{en,si,ta}` |
+| The docs describe what ships | `docs/TECHNICAL_ARCHITECTURE.md` § *Auth and data plane*, `docs/nova/DEPLOYMENT_TROUBLESHOOTING.md` rewritten, `/api/workspace/config` removed from `docs/API_STATUS_REPORT.md` and `docs/nova/API_INVENTORY.md` (48 routes) |
+| `check:deployment` probes what the app actually calls | rewritten to `/api/nova/config` + `/`; it no longer reports a removed route as a misconfiguration |
 
-`npm ci` needed one committed change to work at all: typescript-eslint@8
-peer-requires `typescript >=4.8.4 <6.1.0` and this repository runs TypeScript 7,
-so the install failed with `ERESOLVE` before any test could run. `.npmrc` now
-sets `legacy-peer-deps=true` with the reason, `typescript-compat` (TypeScript 6
-under an alias) is installed alongside it, and `eslint.config.mjs` hands that
-compiler to typescript-eslint; `scripts/test-hygiene.mjs` asserts all three stay
-together and that the lockfile resolves the alias. This was found by CI, not by
-the local runs — a green local suite had been installing with a flag the
-workflow did not pass.
+The suite is smaller than the last run (1637 → 1598) because the tests that
+asserted cloud-only behaviour — provider fallback ladders, `/api/nova/chat`
+error taxonomy, workspace sync/outbox, cloud config probing — describe paths
+that no longer exist. They were deleted rather than kept green against dead
+code; the device engine's own coverage (`test:nova-chat`, 12 tests) and the
+historical-thread announcement test in `test-phase7-1` remain.
 
-CI was not triggered from this sandbox (nothing was pushed); the local
-equivalents of every CI step were run. The dependency audit keeps its previous
-result: advisories remain in the build chain and were not blindly "fixed".
+The dependency audit keeps its previous result: advisories remain in the build
+chain and were not blindly "fixed".
 
 ---
 

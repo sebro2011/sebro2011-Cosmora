@@ -38,12 +38,9 @@ export default function StarLibrarySurface() {
   const { t, i18n } = useTranslation();
   const { records, saved, save, remove } = useRecords('library');
   const auth = useOptionalAuth();
-  const userId = auth?.status === 'signed-in' ? auth.user?.id ?? null : null;
-  const client = auth?.status === 'signed-in' ? auth.client : null;
-  const repositoryWrites = useMemo(
-    () => ({ outbox: auth?.outbox, ownerId: userId, onQueued: auth?.syncNow }),
-    [auth?.outbox, auth?.syncNow, userId],
-  );
+  const userId = auth?.status === 'ready' ? auth.user?.id ?? null : null;
+  const client = auth?.status === 'ready' ? auth.client : null;
+  const repositoryWrites = useMemo(() => ({ ownerId: userId }), [userId]);
   const cloudReady = Boolean(userId && client);
 
   const [name, setName] = useState('');

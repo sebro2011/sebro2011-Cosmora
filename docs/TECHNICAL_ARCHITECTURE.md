@@ -71,46 +71,56 @@ components/       four legacy root components, imported by path from src/explore
 - Research projects treat evidence as untrusted input: citations require a real
   identifier, and the assistant refuses citations that are not in the context.
 
-## Auth and data modes (cloud vs device)
+## Auth and data plane (this device only)
 
-The workspace runs in exactly one of two modes, and the mode decides where data
-lives. It is never implied by the absence of data.
+The workspace has one data plane: the browser. There is no cloud workspace to
+switch to, so no mode is negotiated and nothing waits on a server decision.
 
-| | `cloud` | `device` |
-| --- | --- | --- |
-| Identity | Supabase Auth user | credential-less device identity (`provider: 'device'`, no email) |
-| Storage | Supabase PostgREST, RLS-scoped | `localStorage` tables (`nova-local-db:*`) for the workspace, `nova_local_chat_v1` for chat |
-| Chat replies | server providers (`/api/nova/chat`, bearer token required) | on-device space-knowledge engine, labelled as such |
-| Entering it | the deployment answers `/api/workspace/config` with a url + publishable key | the deployment answers "no cloud", or the reader presses *Use this device* |
+| | How it works |
+| --- | --- |
+| Identity | credential-less device identity (`DEVICE_USER_ID = 'device-local-user'`, no email) created on first open; no sign-in, no sign-up, no password reset |
+| Storage | `localStorage` tables (`nova-local-db:<table>`) through `src/data/localSupabaseClient.ts`, a PostgREST/`supabase-js` subset; chat history in `nova_local_chat_v1` |
+| Chat replies | the on-device space-knowledge engine, labelled as such; `/api/nova/chat` is never called by the workspace |
+| Server | `/api/workspace/config` is gone; the workspace routes make no data calls to the server |
 
-How the mode is chosen (`src/auth/AuthProvider.tsx`, `src/data/config.ts`):
+`AuthProvider` therefore has two states only: `loading` (the device store is
+being opened) and `ready`. It exposes `deviceOnly: true`, `profile`,
+`updateProfile`, `importLocalThread`, `exportData`, `deleteAllData` and
+`importCloudExport`.
 
-1. An injected client (tests, previews) or a configured deployment → `cloud`.
-2. `enabled: false` with `not-configured | invalid-url | invalid-key | key-conflict`
-   → the server has *decided* there is no cloud, so the deployment resolves to
-   `device`. The workspace gate then offers *Use this device* — the device
-   session is still created by an explicit click, never as a side effect.
-3. A probe that **failed** (`unreachable`, `timeout`, `server-error`,
-   `invalid-response`, `route-missing`) is an outage, not a decision: the app
-   stays in `cloud` and shows the reason, because silently switching modes would
-   hide a misconfigured deployment and start writing device data behind the
-   operator's back.
+Two seams keep this honest and testable:
+
+- `client` — an optional injected `SupabaseClient` (tests use the device
+  adapter, or an instrumented wrapper, instead of reaching for the real store);
+- `storage` — an optional `Storage` for the same reason.
+
+Ownership and migration:
+
+- rows written by the workspace are stamped `user_id = 'device-local-user'`;
+  ownership is enforced by the repository layer, not by RLS;
+- `scripts/migrate-cloud-to-device.mjs` is a read-only exporter (GET only,
+  service role stays on the operator's machine) that produces
+  `cosmora-cloud-export-v1`, which the profile page imports back through
+  `applyCloudExport()` — validation first, upsert by preserved id, `user_id`
+  re-keyed to the device, only `display_name` taken from the profile;
+- `deleteAllData()` clears every device table, the chat store and the export
+  bookkeeping in one step.
 
 Consequences that are easy to get wrong, so they are tested:
 
-- reading auth state never writes it (`getSession()` has no side effects);
-- signing out of device mode is durable — the next bootstrap shows the gate
-  instead of re-creating the session (`LOCAL_DEVICE_MODE_KEY`);
-- signed out of device mode, community queries return nothing rather than every
-  row in `localStorage`;
-- "keep chats on this device" and device mode both route chat through the
-  bounded local store, so a device-mode reader never sees an empty rail where
-  their existing threads used to be.
+- reading the store never writes it (`getSession()` has no side effects);
+- the workspace gate renders a title-only loading card, not a sign-in form;
+- chat reads and writes the same bounded local store the *keep chats on this
+  device* preference uses, so a device reader never sees an empty rail where
+  their threads are;
+- every surface says "this device" instead of implying an account.
 
-Tests: `scripts/test-device-auth.mjs` (mode resolution, sign-out durability,
-PBKDF2 passwords, row adoption), `scripts/test-workspace-chat.mjs` (device-only
-storage), `scripts/test-phase7-1-remediation.mjs` (live-region announcements on
-historical threads).
+Tests: `scripts/test-device-auth.mjs` (device identity, durable sign-out,
+PBKDF2 legacy rows, row adoption), `scripts/test-cloud-export.mjs` (import
+validation and id re-keying), `scripts/test-workspace-chat.mjs` (device-only
+storage), `scripts/test-workspace-search.mjs` (device `nova_search` over the
+browser tables), `scripts/test-phase7-1-remediation.mjs` (live-region
+announcements on historical threads).
 
 ## Security model
 

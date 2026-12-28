@@ -1,15 +1,16 @@
 /**
- * Supabase repositories (RLS-scoped).
+ * Workspace repositories over the device store.
  *
- * Every query runs with the signed-in user's JWT, so the policies in
- * supabase/migrations/20261105_nova_workspace.sql decide what is visible. There
- * is deliberately **no** `user_id` filtering in application code: if a filter
- * were forgotten the database would still refuse the row — and if the database
- * were permissive the app filter would not save us.
+ * Every query runs against the local Supabase-compatible adapter
+ * (`localSupabaseClient.ts`), whose tables live in this browser. There is no
+ * server to scope rows, so ownership is carried explicitly: rows are written
+ * with the device identity's `user_id` and read back through the same filter.
+ *
+ * History: these repositories used to run on PostgREST with RLS, backed by an
+ * account-scoped outbox and a sync engine. Both were removed when cloud storage
+ * was removed; a write now either lands in this browser or throws.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { SyncTransport } from './sync';
-import { outboxKey, type Outbox, type OutboxOperation } from './outbox.ts';
 import type {
   ConversationRow,
   DocumentRow,
@@ -27,58 +28,58 @@ import type {
 const KNOWLEDGE_BUCKET = 'knowledge';
 const MAX_UPLOAD_BYTES = 26214400; // 25 MB, matches the bucket limit
 
+/**
+ * The device store is the only data plane.
+ *
+ * A write either applies to this browser's IndexedDB/localStorage tables or it
+ * throws: there is no account-scoped queue, no retry timer and no conflict
+ * resolution, because nothing leaves the device. The `mutation` descriptor is
+ * kept as a label so a failure can name the row that refused the write.
+ */
 export interface RepositoryWriteOptions {
-  outbox?: Outbox;
-  /** The authenticated account, used to scope local pending writes. */
+  /** The device identity that owns every row this browser creates. */
   ownerId?: string | null;
-  /** Retry the pending queue after a write has failed for a network reason. */
-  onQueued?: () => void | Promise<void>;
 }
 
 interface QueuedMutation {
   ownerId: string;
   table: SyncTable;
   id: string;
-  operation: OutboxOperation;
+  operation: 'upsert' | 'insert' | 'update' | 'delete';
   payload?: Record<string, unknown> | null;
   baseUpdatedAt?: string | null;
 }
 
-/** Tables without an `updated_at` column cannot participate in conflict checks. */
-const TABLES_WITH_UPDATED_AT = new Set<SyncTable>([
-  'profiles',
-  'projects',
-  'conversations',
-  'messages',
-  'documents',
-  'tasks',
-]);
-
+/**
+ * What a failed write means.
+ *
+ * The codes are unchanged from the cloud era because the surfaces branch on
+ * them; only the meanings moved. `network` now covers "this browser refused or
+ * blocked storage", `unauthorised` covers "the row belongs to another identity",
+ * and `quota-exceeded` covers the browser running out of space.
+ */
 export interface RepositoryError {
   code: 'quota-exceeded' | 'unauthorised' | 'not-found' | 'invalid-input' | 'network' | 'unknown';
   message: string;
 }
 
 export function toRepositoryError(error: unknown): RepositoryError {
-  const raw = error as { message?: string; code?: string; status?: number } | null;
+  const raw = error as { name?: string; message?: string; code?: string } | null;
   const message = String(raw?.message ?? '');
-  if (raw?.code === 'network' || raw?.status === 0 || /fetch|network|timeout|connection|offline/i.test(message)) {
-    return { code: 'network', message: 'The cloud is unreachable.' };
+  if (raw?.name === 'QuotaExceededError' || /quota|exceeded the quota/i.test(message)) {
+    return { code: 'quota-exceeded', message: 'This device is out of storage space.' };
   }
-  if (/quota-exceeded/i.test(message)) {
-    return { code: 'quota-exceeded', message: 'This workspace has reached its storage limit.' };
+  if (/row-level security|permission denied|authentication-required|not the owner/i.test(message)) {
+    return { code: 'unauthorised', message: 'This record belongs to another identity.' };
   }
-  if (raw?.code === '42501' || /row-level security|permission denied|authentication-required/i.test(message)) {
-    return { code: 'unauthorised', message: 'You do not have access to this record.' };
-  }
-  if (raw?.status === 404 || /not found/i.test(message)) {
+  if (/not found/i.test(message)) {
     return { code: 'not-found', message: 'This record no longer exists.' };
   }
   if (/invalid input|violates check constraint|violates not-null/i.test(message)) {
     return { code: 'invalid-input', message: 'Some fields are not valid.' };
   }
-  if (/fetch|network|timeout/i.test(message)) {
-    return { code: 'network', message: 'The cloud is unreachable.' };
+  if (/storage is blocked|storage blocked|SecurityError|storage is unavailable/i.test(message)) {
+    return { code: 'network', message: 'Browser storage is unavailable, so the change was not saved.' };
   }
   return { code: 'unknown', message: 'The request could not be completed.' };
 }
@@ -88,89 +89,22 @@ function unwrap<T>(result: { data: T | null; error: unknown | null }): T {
   return (result.data ?? ([] as unknown)) as T;
 }
 
-function isRetryableNetworkFailure(error: unknown): boolean {
-  const raw = error as { code?: string; status?: number } | null;
-  return raw?.code === 'network' || raw?.status === 0 || toRepositoryError(error).code === 'network';
-}
-
 /**
- * Persist an idempotent write before making the request. A retryable network
- * failure returns the caller's optimistic row while leaving the durable entry
- * queued; permission, validation and quota failures are removed and rethrown.
+ * Apply one mutation to the device store.
+ *
+ * The `mutation` descriptor is a label, not a queue entry: it names the row in
+ * the error that a failed write throws, so a support bundle can say which table
+ * refused the write instead of "something went wrong".
  */
-async function withOutbox<T>(
-  options: RepositoryWriteOptions,
-  mutation: QueuedMutation,
-  write: () => Promise<T>,
-  queuedValue: () => T,
-): Promise<T> {
-  const outbox = options.outbox;
-  const ownerId = options.ownerId;
-  let persisted = false;
-
-  if (outbox && ownerId) {
-    if (ownerId !== mutation.ownerId) {
-      throw { code: 'unauthorised', message: 'The write does not belong to the active account.' } as RepositoryError;
-    }
-    const result = outbox.enqueue(mutation);
-    persisted = result !== 'failed';
-  }
-
+async function commit<T>(mutation: QueuedMutation, write: () => Promise<T>): Promise<T> {
   try {
-    const value = await write();
-    if (persisted && outbox) outbox.ack([outboxKey(mutation.ownerId, mutation.table, mutation.id)]);
-    return value;
+    return await write();
   } catch (error) {
-    if (persisted && outbox && isRetryableNetworkFailure(error)) {
-      try {
-        void Promise.resolve(options.onQueued?.()).catch(() => {
-          /* keep the persisted write; the next online/focus event will retry it */
-        });
-      } catch {
-        /* keep the persisted write; the next online/focus event will retry it */
-      }
-      return queuedValue();
+    if (error && typeof error === 'object' && !('table' in error)) {
+      (error as { table?: string }).table = mutation.table;
     }
-    if (persisted && outbox) outbox.ack([outboxKey(mutation.ownerId, mutation.table, mutation.id)]);
     throw error;
   }
-}
-
-/* ------------------------------------------------------------------ transport */
-
-export function createSupabaseTransport(client: SupabaseClient): SyncTransport {
-  return {
-    async fetchUpdatedAt(table, id) {
-      if (!TABLES_WITH_UPDATED_AT.has(table)) return null;
-      const { data, error } = await client
-        .from(table)
-        .select('updated_at')
-        .eq('id', id)
-        .maybeSingle();
-      if (error) throw toRepositoryError(error);
-      return (data as { updated_at?: string } | null)?.updated_at ?? null;
-    },
-
-    async upsert(table, row) {
-      const { error } = await client.from(table).upsert(row, { onConflict: 'id' });
-      if (error) throw toRepositoryError(error);
-    },
-
-    async insert(table, row) {
-      const { error } = await client.from(table).upsert(row, { onConflict: 'id', ignoreDuplicates: true });
-      if (error) throw toRepositoryError(error);
-    },
-
-    async update(table, id, patch) {
-      const { error } = await client.from(table).update(patch).eq('id', id);
-      if (error) throw toRepositoryError(error);
-    },
-
-    async remove(table, id) {
-      const { error } = await client.from(table).delete().eq('id', id);
-      if (error) throw toRepositoryError(error);
-    },
-  };
 }
 
 /* ------------------------------------------------------------------- profiles */
@@ -203,16 +137,11 @@ export function profileRepo(client: SupabaseClient, writeOptions: RepositoryWrit
         created_at: now,
         updated_at: now,
       };
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId: userId, table: 'profiles', id: userId, operation: 'upsert', payload: { ...row } },
-        async () => {
+      const result = await commit({ ownerId: userId, table: 'profiles', id: userId, operation: 'upsert', payload: { ...row } }, async () => {
           const { data, error } = await client.from('profiles').insert(row).select('*').single();
           if (error) throw toRepositoryError(error);
           return data as ProfileRow;
-        },
-        () => row,
-      );
+        });
       return result;
     },
 
@@ -221,10 +150,7 @@ export function profileRepo(client: SupabaseClient, writeOptions: RepositoryWrit
       patch: Partial<ProfileRow>,
       baseUpdatedAt?: string | null,
     ): Promise<ProfileRow | null> {
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId: userId, table: 'profiles', id: userId, operation: 'update', payload: patch, baseUpdatedAt },
-        async () => {
+      const result = await commit({ ownerId: userId, table: 'profiles', id: userId, operation: 'update', payload: patch, baseUpdatedAt }, async () => {
           const { data, error } = await client
             .from('profiles')
             .update(patch)
@@ -233,9 +159,7 @@ export function profileRepo(client: SupabaseClient, writeOptions: RepositoryWrit
             .maybeSingle();
           if (error) throw toRepositoryError(error);
           return (data as ProfileRow | null) ?? null;
-        },
-        () => null,
-      );
+        });
       return result;
     },
   };
@@ -286,16 +210,11 @@ export function conversationRepo(client: SupabaseClient, writeOptions: Repositor
         created_at: now,
         updated_at: now,
       };
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId: userId, table: 'conversations', id: row.id, operation: 'upsert', payload: { ...row } },
-        async () => {
+      const result = await commit({ ownerId: userId, table: 'conversations', id: row.id, operation: 'upsert', payload: { ...row } }, async () => {
           const { data, error } = await client.from('conversations').insert(row).select('*').single();
           if (error) throw toRepositoryError(error);
           return data as ConversationRow;
-        },
-        () => row,
-      );
+        });
       return result;
     },
 
@@ -305,10 +224,7 @@ export function conversationRepo(client: SupabaseClient, writeOptions: Repositor
       baseUpdatedAt?: string | null,
     ): Promise<ConversationRow | null> {
       const ownerId = writeOptions.ownerId ?? '';
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId, table: 'conversations', id, operation: 'update', payload: patch, baseUpdatedAt },
-        async () => {
+      const result = await commit({ ownerId, table: 'conversations', id, operation: 'update', payload: patch, baseUpdatedAt }, async () => {
           const { data, error } = await client
             .from('conversations')
             .update(patch)
@@ -317,9 +233,7 @@ export function conversationRepo(client: SupabaseClient, writeOptions: Repositor
             .maybeSingle();
           if (error) throw toRepositoryError(error);
           return (data as ConversationRow | null) ?? null;
-        },
-        () => null,
-      );
+        });
       return result;
     },
 
@@ -327,25 +241,20 @@ export function conversationRepo(client: SupabaseClient, writeOptions: Repositor
     async softDelete(id: string, baseUpdatedAt?: string | null): Promise<void> {
       const ownerId = writeOptions.ownerId ?? '';
       const deletedAt = new Date().toISOString();
-      await withOutbox(
-        writeOptions,
-        {
+      await commit({
           ownerId,
           table: 'conversations',
           id,
           operation: 'update',
           payload: { deleted_at: deletedAt },
           baseUpdatedAt,
-        },
-        async () => {
+        }, async () => {
           const { error } = await client
             .from('conversations')
             .update({ deleted_at: deletedAt })
             .eq('id', id);
           if (error) throw toRepositoryError(error);
-        },
-        () => undefined,
-      );
+        });
     },
   };
 }
@@ -406,31 +315,21 @@ export function messageRepo(client: SupabaseClient, writeOptions: RepositoryWrit
         seq: 0,
         updated_at: createdAt,
       };
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId: userId, table: 'messages', id: row.id, operation: 'upsert', payload: { ...row } },
-        async () => {
+      const result = await commit({ ownerId: userId, table: 'messages', id: row.id, operation: 'upsert', payload: { ...row } }, async () => {
           const { data, error } = await client.from('messages').insert(row).select('*').single();
           if (error) throw toRepositoryError(error);
           return data as MessageRow;
-        },
-        () => fallback,
-      );
+        });
       return result;
     },
 
     /** Used by "regenerate": the superseded answer is removed, not duplicated. */
     async remove(id: string, baseUpdatedAt?: string | null): Promise<void> {
       const ownerId = writeOptions.ownerId ?? '';
-      await withOutbox(
-        writeOptions,
-        { ownerId, table: 'messages', id, operation: 'delete', baseUpdatedAt },
-        async () => {
+      await commit({ ownerId, table: 'messages', id, operation: 'delete', baseUpdatedAt }, async () => {
           const { error } = await client.from('messages').delete().eq('id', id);
           if (error) throw toRepositoryError(error);
-        },
-        () => undefined,
-      );
+        });
     },
   };
 }
@@ -465,16 +364,11 @@ export function projectRepo(client: SupabaseClient, writeOptions: RepositoryWrit
         created_at: now,
         updated_at: now,
       };
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId: userId, table: 'projects', id: row.id, operation: 'upsert', payload: { ...row } },
-        async () => {
+      const result = await commit({ ownerId: userId, table: 'projects', id: row.id, operation: 'upsert', payload: { ...row } }, async () => {
           const { data, error } = await client.from('projects').insert(row).select('*').single();
           if (error) throw toRepositoryError(error);
           return data as ProjectRow;
-        },
-        () => row,
-      );
+        });
       return result;
     },
 
@@ -484,10 +378,7 @@ export function projectRepo(client: SupabaseClient, writeOptions: RepositoryWrit
       baseUpdatedAt?: string | null,
     ): Promise<ProjectRow | null> {
       const ownerId = writeOptions.ownerId ?? '';
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId, table: 'projects', id, operation: 'update', payload: patch, baseUpdatedAt },
-        async () => {
+      const result = await commit({ ownerId, table: 'projects', id, operation: 'update', payload: patch, baseUpdatedAt }, async () => {
           const { data, error } = await client
             .from('projects')
             .update(patch)
@@ -496,23 +387,16 @@ export function projectRepo(client: SupabaseClient, writeOptions: RepositoryWrit
             .maybeSingle();
           if (error) throw toRepositoryError(error);
           return (data as ProjectRow | null) ?? null;
-        },
-        () => null,
-      );
+        });
       return result;
     },
 
     async remove(id: string, baseUpdatedAt?: string | null): Promise<void> {
       const ownerId = writeOptions.ownerId ?? '';
-      await withOutbox(
-        writeOptions,
-        { ownerId, table: 'projects', id, operation: 'delete', baseUpdatedAt },
-        async () => {
+      await commit({ ownerId, table: 'projects', id, operation: 'delete', baseUpdatedAt }, async () => {
           const { error } = await client.from('projects').delete().eq('id', id);
           if (error) throw toRepositoryError(error);
-        },
-        () => undefined,
-      );
+        });
     },
   };
 }
@@ -570,16 +454,11 @@ export function documentRepo(client: SupabaseClient, writeOptions: RepositoryWri
         created_at: now,
         updated_at: now,
       };
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId: userId, table: 'documents', id: row.id, operation: 'upsert', payload: { ...row } },
-        async () => {
+      const result = await commit({ ownerId: userId, table: 'documents', id: row.id, operation: 'upsert', payload: { ...row } }, async () => {
           const { data, error } = await client.from('documents').insert(row).select('*').single();
           if (error) throw toRepositoryError(error);
           return data as DocumentRow;
-        },
-        () => row,
-      );
+        });
       return result;
     },
 
@@ -589,10 +468,7 @@ export function documentRepo(client: SupabaseClient, writeOptions: RepositoryWri
       baseUpdatedAt?: string | null,
     ): Promise<DocumentRow | null> {
       const ownerId = writeOptions.ownerId ?? '';
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId, table: 'documents', id, operation: 'update', payload: patch, baseUpdatedAt },
-        async () => {
+      const result = await commit({ ownerId, table: 'documents', id, operation: 'update', payload: patch, baseUpdatedAt }, async () => {
           const { data, error } = await client
             .from('documents')
             .update(patch)
@@ -601,9 +477,7 @@ export function documentRepo(client: SupabaseClient, writeOptions: RepositoryWri
             .maybeSingle();
           if (error) throw toRepositoryError(error);
           return (data as DocumentRow | null) ?? null;
-        },
-        () => null,
-      );
+        });
       return result;
     },
 
@@ -615,15 +489,10 @@ export function documentRepo(client: SupabaseClient, writeOptions: RepositoryWri
         content: content.slice(0, 400000),
         created_at: new Date().toISOString(),
       };
-      await withOutbox(
-        writeOptions,
-        { ownerId: userId, table: 'document_revisions', id: row.id, operation: 'insert', payload: { ...row } },
-        async () => {
+      await commit({ ownerId: userId, table: 'document_revisions', id: row.id, operation: 'insert', payload: { ...row } }, async () => {
           const { error } = await client.from('document_revisions').insert(row);
           if (error) throw toRepositoryError(error);
-        },
-        () => undefined,
-      );
+        });
     },
   };
 }
@@ -663,16 +532,11 @@ export function taskRepo(client: SupabaseClient, writeOptions: RepositoryWriteOp
         created_at: now,
         updated_at: now,
       };
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId: userId, table: 'tasks', id: row.id, operation: 'upsert', payload: { ...row } },
-        async () => {
+      const result = await commit({ ownerId: userId, table: 'tasks', id: row.id, operation: 'upsert', payload: { ...row } }, async () => {
           const { data, error } = await client.from('tasks').insert(row).select('*').single();
           if (error) throw toRepositoryError(error);
           return data as TaskRow;
-        },
-        () => row,
-      );
+        });
       return result;
     },
 
@@ -682,10 +546,7 @@ export function taskRepo(client: SupabaseClient, writeOptions: RepositoryWriteOp
       baseUpdatedAt?: string | null,
     ): Promise<TaskRow | null> {
       const ownerId = writeOptions.ownerId ?? '';
-      const result = await withOutbox(
-        writeOptions,
-        { ownerId, table: 'tasks', id, operation: 'update', payload: patch, baseUpdatedAt },
-        async () => {
+      const result = await commit({ ownerId, table: 'tasks', id, operation: 'update', payload: patch, baseUpdatedAt }, async () => {
           const { data, error } = await client
             .from('tasks')
             .update(patch)
@@ -694,23 +555,16 @@ export function taskRepo(client: SupabaseClient, writeOptions: RepositoryWriteOp
             .maybeSingle();
           if (error) throw toRepositoryError(error);
           return (data as TaskRow | null) ?? null;
-        },
-        () => null,
-      );
+        });
       return result;
     },
 
     async remove(id: string, baseUpdatedAt?: string | null): Promise<void> {
       const ownerId = writeOptions.ownerId ?? '';
-      await withOutbox(
-        writeOptions,
-        { ownerId, table: 'tasks', id, operation: 'delete', baseUpdatedAt },
-        async () => {
+      await commit({ ownerId, table: 'tasks', id, operation: 'delete', baseUpdatedAt }, async () => {
           const { error } = await client.from('tasks').delete().eq('id', id);
           if (error) throw toRepositoryError(error);
-        },
-        () => undefined,
-      );
+        });
     },
   };
 }
@@ -792,16 +646,11 @@ export function knowledgeRepo(client: SupabaseClient, writeOptions: RepositoryWr
       };
 
       try {
-        const result = await withOutbox(
-          writeOptions,
-          { ownerId: userId, table: 'knowledge_files', id: row.id, operation: 'upsert', payload: { ...row } },
-          async () => {
+        const result = await commit({ ownerId: userId, table: 'knowledge_files', id: row.id, operation: 'upsert', payload: { ...row } }, async () => {
             const { data, error } = await client.from('knowledge_files').insert(row).select('*').single();
             if (error) throw toRepositoryError(error);
             return data as KnowledgeFileRow;
-          },
-          () => row,
-        );
+          });
         return result;
       } catch (error) {
         // Permanent metadata failures leave no visible row; remove the object
@@ -856,15 +705,10 @@ export function knowledgeRepo(client: SupabaseClient, writeOptions: RepositoryWr
       const { error: storageError } = await client.storage.from(KNOWLEDGE_BUCKET).remove([storagePath]);
       if (storageError) throw toRepositoryError(storageError);
       const ownerId = userId;
-      await withOutbox(
-        writeOptions,
-        { ownerId, table: 'knowledge_files', id, operation: 'delete' },
-        async () => {
+      await commit({ ownerId, table: 'knowledge_files', id, operation: 'delete' }, async () => {
           const { error } = await client.from('knowledge_files').delete().eq('id', id);
           if (error) throw toRepositoryError(error);
-        },
-        () => undefined,
-      );
+        });
     },
   };
 }

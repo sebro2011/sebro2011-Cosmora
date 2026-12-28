@@ -202,14 +202,13 @@ export default function ChatSurface() {
   const systemReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const shouldReduceMotion = reducedMotion || systemReducedMotion;
   const route = useRoute();
-  const { client, user, profile, status: authStatus, outbox, syncNow, deviceOnly } = useAuth();
+  const { client, user, profile, status: authStatus, deviceOnly } = useAuth();
   const { providers, thinking: thinkingCatalogue } = useProviderConfig(!deviceOnly);
   const userId = user?.id ?? null;
   const conversationId = route.id ?? null;
-  const repositoryWrites = useMemo(
-    () => ({ outbox, ownerId: userId, onQueued: syncNow }),
-    [outbox, syncNow, userId],
-  );
+  // Device-only: writes go straight to this browser's store, so the repository
+  // options carry nothing but the identity that owns the rows.
+  const repositoryWrites = useMemo(() => ({ ownerId: userId }), [userId]);
 
   const conversations = useConversations(client, userId, repositoryWrites, deviceOnly);
   const thread = useThread(client, userId, conversationId, repositoryWrites, deviceOnly);
@@ -770,13 +769,13 @@ export default function ChatSurface() {
             aria-label={t('wsCommandClose')}><X size={16} /></button>}
         </div>
 
-        {authStatus !== 'signed-in' || localOnly ? (
+        {authStatus !== 'ready' || localOnly ? (
           <div className="nova-chat-guest">
             <p className="nova-chat-guest__title">{t('wsChatGuestTitle')}</p>
             <p className="nova-chat-guest__body">
-              {authStatus === 'signed-in' ? t('wsChatLocalOnlyChipBody') : t('wsChatGuestBody')}
+              {authStatus === 'ready' ? t('wsChatLocalOnlyChipBody') : t('wsChatGuestBody')}
             </p>
-            {authStatus === 'signed-in' ? (
+            {authStatus === 'ready' ? (
               <Link to="/settings" className="nova-chat-guest__cta">
                 {t('wsSettings')}
               </Link>
@@ -973,7 +972,7 @@ export default function ChatSurface() {
             <h1 className="nova-chat-head__title">
               {active ? active.title : t('wsChatNew')}
               {active?.archived ? <span className="nova-chip ml-2">{t('wsChatArchivedChip')}</span> : null}
-              {authStatus !== 'signed-in' ? (
+              {authStatus !== 'ready' ? (
                 <span className="nova-chip ml-2">{t('wsChatGuestChip')}</span>
               ) : null}
             </h1>

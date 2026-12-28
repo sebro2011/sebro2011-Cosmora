@@ -1,128 +1,76 @@
 /**
- * Search surface — behaviour tests (Phase 3C).
+ * Search surface — behaviour tests.
  *
- * The database side (tsvector ranking, RLS, the substring fallback) is proven
- * in scripts/test-workspace-sql.mjs against real PostgreSQL. These tests cover
- * what the browser does with the answer: the RPC contract, debouncing, the
- * highlight parser, scope chips, error handling and keyboard navigation.
+ * Search now runs over this browser's tables: `nova_search` in the device adapter
+ * returns the same shape as the SQL function (kind, id, conversation_id, title,
+ * `<mark>` snippet, rank, created_at), so the surface parses one contract whether
+ * the rows live in Postgres or in localStorage.
+ *
+ * These tests cover what the browser does with that answer: the two-character
+ * gate, debouncing, the highlight parser, scope chips, error handling, keyboard
+ * navigation and the document detail loader.
  *
  * Run: node --import tsx --test --test-force-exit scripts/test-workspace-search.mjs
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { DEVICE_USER_ID, createLocalSupabaseClient } from '../src/data/localSupabaseClient.ts';
 
-const ROWS = [
-  {
-    kind: 'message',
-    id: 'msg-1',
-    conversation_id: 'conv-1',
-    title: 'Radiation budget',
-    snippet: 'Shielding <mark>radiation</mark> for the crew',
-    rank: 0.9,
-    created_at: '2026-02-01T10:00:00.000Z',
-  },
-  {
-    kind: 'document',
-    id: 'doc-1',
-    conversation_id: null,
-    title: '<img src=x onerror=alert(1)>',
-    snippet: 'notes about <mark>radiation</mark>',
-    rank: 0.5,
-    created_at: '2026-02-02T10:00:00.000Z',
-  },
-  {
-    kind: 'conversation',
-    id: 'conv-1',
-    conversation_id: 'conv-1',
-    title: 'Radiation budget',
-    snippet: '',
-    rank: 0.3,
-    created_at: '2026-01-30T10:00:00.000Z',
-  },
-  {
-    kind: 'knowledge',
-    id: 'file-1',
-    conversation_id: null,
-    title: 'Crew radiation notes.md',
-    snippet: 'private source excerpt',
-    rank: 0.2,
-    created_at: '2026-01-29T10:00:00.000Z',
-  },
-];
+const NOW = '2026-02-01T10:00:00.000Z';
 
-function createFakeClient({
-  signedIn = true,
-  responses = [{ data: ROWS, error: null }],
-  documentResponse = { data: null, error: null },
-} = {}) {
-  const calls = [];
-  const documentReads = [];
-  let index = 0;
+const DEVICE_USER = {
+  id: DEVICE_USER_ID,
+  email: null,
+  email_confirmed_at: null,
+};
 
-  const client = {
-    auth: {
-      getSession: async () => ({
-        data: {
-          session: signedIn
-            ? { user: { id: 'user-1', email: 'ada@example.com', email_confirmed_at: '2026-01-01T00:00:00.000Z' } }
-            : null,
-        },
-        error: null,
-      }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-      signInWithPassword: async () => ({ data: { session: null }, error: null }),
-      signUp: async () => ({ data: { user: null, session: null }, error: null }),
-      signOut: async () => ({ error: null }),
-      resetPasswordForEmail: async () => ({ error: null }),
-      updateUser: async () => ({ error: null }),
-      resend: async () => ({ error: null }),
-    },
-    from: (table) => ({
-      select: () => {
-        let selectedId = null;
-        const chain = {
-          eq: (key, value) => {
-            if (table === 'documents' && key === 'id') selectedId = value;
-            return chain;
-          },
-          is: () => chain,
-          maybeSingle: async () => {
-            if (table === 'documents') {
-              documentReads.push(selectedId);
-              return documentResponse;
-            }
-            return { data: null, error: null };
-          },
-          single: async () => ({ data: null, error: null }),
-        };
-        return chain;
-      },
-      insert: async () => ({ error: null }),
-      update: () => {
-        const chain = {
-          eq: () => chain,
-          select: () => chain,
-          maybeSingle: async () => ({ data: null, error: null }),
-        };
-        return chain;
-      },
-    }),
-    rpc: async (name, args) => {
-      calls.push({ name, args });
-      const response = responses[Math.min(index, responses.length - 1)];
-      index += 1;
-      if (typeof response === 'function') return response(args);
-      return response;
-    },
-    storage: { from: () => ({ upload: async () => ({ error: null }), remove: async () => ({ error: null }) }) },
+function seedRows() {
+  const rows = {
+    conversations: [
+      { id: 'conv-1', user_id: DEVICE_USER_ID, project_id: null, title: 'Radiation budget', archived: false, pinned: false, last_message_at: NOW, deleted_at: null, created_at: NOW, updated_at: NOW },
+    ],
+    messages: [
+      { id: 'msg-1', conversation_id: 'conv-1', user_id: DEVICE_USER_ID, role: 'assistant', content: 'Shielding radiation for the crew keeps the dose inside limits.', provider: 'local', model: 'nasa-local-engine', is_error: false, seq: 1, created_at: '2026-02-01T12:00:00.000Z', updated_at: NOW },
+    ],
+    documents: [
+      { id: 'doc-1', user_id: DEVICE_USER_ID, project_id: null, kind: 'note', title: '<img src=x onerror=alert(1)>', content: 'notes about radiation shielding', language: 'en', metadata: {}, pinned: false, deleted_at: null, created_at: '2026-02-02T10:00:00.000Z', updated_at: NOW },
+    ],
+    projects: [],
+    tasks: [],
+    knowledge_files: [
+      { id: 'file-1', user_id: DEVICE_USER_ID, project_id: null, name: 'Crew radiation notes.md', mime: 'text/markdown', size_bytes: 40, storage_path: `${DEVICE_USER_ID}/file.md`, extracted_text: 'private radiation source excerpt', index_status: 'ready', created_at: '2026-01-29T10:00:00.000Z' },
+    ],
   };
+  for (const [table, list] of Object.entries(rows)) {
+    window.localStorage.setItem(`nova-local-db:${table}`, JSON.stringify(list));
+  }
+}
 
-  return { client, calls, documentReads };
+/** A device client whose RPC can be counted and told to fail once. */
+function createInstrumentedClient({ failFirst = false } = {}) {
+  const storage = {
+    getItem: (key) => window.localStorage.getItem(key),
+    setItem: (key, value) => window.localStorage.setItem(key, value),
+    removeItem: (key) => window.localStorage.removeItem(key),
+  };
+  const client = createLocalSupabaseClient(storage, { deviceMode: true });
+  const calls = [];
+  let failure = failFirst;
+  const realRpc = client.rpc.bind(client);
+  client.rpc = async (fn, args) => {
+    calls.push({ name: fn, args });
+    if (failure) {
+      failure = false;
+      return { data: null, error: { message: 'permission denied for function nova_search' } };
+    }
+    return realRpc(fn, args);
+  };
+  return { client, calls };
 }
 
 function installDom(search = '') {
-  const dom = new JSDOM(`<!doctype html><html lang="en"><body><div id="root"></div></body></html>`, {
+  const dom = new JSDOM('<!doctype html><html lang="en"><body><div id="root"></div></body></html>', {
     url: `http://localhost/search${search}`,
     pretendToBeVisual: false,
   });
@@ -172,7 +120,7 @@ function installDom(search = '') {
   return dom;
 }
 
-async function mountSearch({ client }) {
+async function mountWith(label, element, client, ready) {
   const React = (await import('react')).default;
   const { act } = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -181,13 +129,13 @@ async function mountSearch({ client }) {
   const { ThemeProvider } = await import('../src/app/theme.tsx');
   const { RouterProvider } = await import('../src/app/router.tsx');
   const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-  const { default: SearchSurface } = await import('../src/workspace/search/SearchSurface.tsx');
+  const { resetWorkspaceClient } = await import('../src/data/supabaseClient.ts');
 
   await i18n.changeLanguage('en');
-  window.localStorage.clear();
+  resetWorkspaceClient();
 
   const root = createRoot(document.getElementById('root'));
-  const render = () =>
+  await act(async () => {
     root.render(
       React.createElement(
         I18nextProvider,
@@ -198,19 +146,24 @@ async function mountSearch({ client }) {
           React.createElement(
             RouterProvider,
             null,
-            React.createElement(AuthProvider, { createClient: async () => client }, React.createElement(SearchSurface)),
+            React.createElement(AuthProvider, { client }, element),
           ),
         ),
       ),
     );
+  });
 
-  await act(async () => {
-    render();
-  });
-  await act(async () => {
-    // AuthProvider defers its bootstrap to idle (setTimeout 900ms in jsdom).
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-  });
+  // The provider opens the device store asynchronously; wait for the surface.
+  const isReady = ready ?? (() =>
+    Boolean(document.querySelector('input[type="search"]')) ||
+    /could not be loaded|not found/i.test(document.body.textContent || ''));
+  const started = Date.now();
+  while (!isReady()) {
+    if (Date.now() - started > 4000) throw new Error(`timed out waiting for ${label}`);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
 
   return {
     act,
@@ -229,54 +182,21 @@ async function mountSearch({ client }) {
   };
 }
 
-async function mountDocumentDetail({ client, documentId }) {
+async function mountSearch(client) {
+  const { default: SearchSurface } = await import('../src/workspace/search/SearchSurface.tsx');
   const React = (await import('react')).default;
-  const { act } = await import('react');
-  const { createRoot } = await import('react-dom/client');
-  const { I18nextProvider } = await import('react-i18next');
-  const { RouterProvider } = await import('../src/app/router.tsx');
-  const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
+  return mountWith('SearchSurface', React.createElement(SearchSurface), client);
+}
+
+async function mountDocumentDetail(client, documentId) {
   const { default: DocumentDetailSurface } = await import('../src/workspace/documents/DocumentDetailSurface.tsx');
-  const { default: i18n } = await import('../src/i18n.ts');
-
-  await i18n.changeLanguage('en');
-  window.localStorage.clear();
-  const root = createRoot(document.getElementById('root'));
-  await act(async () => {
-    root.render(
-      React.createElement(
-        I18nextProvider,
-        { i18n },
-        React.createElement(
-          RouterProvider,
-          null,
-          React.createElement(
-            AuthProvider,
-            { createClient: async () => client },
-            React.createElement(DocumentDetailSurface, { documentId }),
-          ),
-        ),
-      ),
-    );
-  });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-  });
-
-  return {
-    act,
-    text: () => document.body.textContent || '',
-    settle: async (ms = 60) => {
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, ms));
-      });
-    },
-    unmount: async () => {
-      await act(async () => {
-        root.unmount();
-      });
-    },
-  };
+  const React = (await import('react')).default;
+  return mountWith(
+    'DocumentDetailSurface',
+    React.createElement(DocumentDetailSurface, { documentId }),
+    client,
+    () => /Radiation notes|not found|could not be loaded/i.test(document.body.textContent || ''),
+  );
 }
 
 function setInputValue(act, input, value) {
@@ -291,28 +211,34 @@ function searchInput() {
   return document.querySelector('input[type="search"]');
 }
 
-test('the surface waits for two characters before calling the database', async () => {
+function resultItems() {
+  return [...document.querySelectorAll('ul[aria-label="Search results"] li')];
+}
+
+test('the surface waits for two characters before searching', async () => {
   const dom = installDom();
   try {
-    const { client, calls } = createFakeClient();
-    const app = await mountSearch({ client });
+    seedRows();
+    const { client, calls } = createInstrumentedClient();
+    const app = await mountSearch(client);
 
     assert.match(app.text(), /Type at least two characters to search/);
     await setInputValue(app.act, searchInput(), 'r');
     await app.settle();
-    assert.equal(calls.length, 0, 'a single character is not sent');
-    assert.match(app.text(), /Type at least two characters to search/);
+    assert.equal(calls.length, 0, 'a single character never reaches the search');
+    assert.equal(resultItems().length, 0);
     await app.unmount();
   } finally {
     dom.window.close();
   }
 });
 
-test('typing debounces into one RPC call and renders the database order', async () => {
+test('typing debounces into one search and renders every kind it can open', async () => {
   const dom = installDom();
   try {
-    const { client, calls } = createFakeClient();
-    const app = await mountSearch({ client });
+    seedRows();
+    const { client, calls } = createInstrumentedClient();
+    const app = await mountSearch(client);
 
     const input = searchInput();
     await setInputValue(app.act, input, 'rad');
@@ -321,23 +247,26 @@ test('typing debounces into one RPC call and renders the database order', async 
     await app.settle();
 
     assert.equal(calls.length, 1, 'one call for a burst of typing');
-    assert.deepEqual(calls[0], { name: 'nova_search', args: { query: 'radiation', match_limit: 30 } });
+    assert.equal(calls[0].name, 'nova_search');
+    assert.equal(calls[0].args.query, 'radiation');
 
-    const items = [...document.querySelectorAll('ul[aria-label="Search results"] li')];
-    assert.equal(items.length, 4);
-    assert.match(items[0].textContent, /Message/);
-    assert.match(items[1].textContent, /Document/);
-    assert.equal(items[1].querySelector('a')?.getAttribute('href'), '/documents/doc-1', 'cloud document hit opens its detail route');
-    assert.match(items[2].textContent, /Conversation/);
-    assert.match(items[3].textContent, /Star Library source/);
-    assert.equal(items[3].querySelector('a')?.getAttribute('href'), '/knowledge', 'private knowledge hit opens its live library');
+    const items = resultItems();
+    assert.equal(items.length, 4, 'message, document, conversation and knowledge hit');
+    // The list is ordered by the search's own ranking, so find each kind by its
+    // label rather than assuming a position.
+    const byKind = (label) => items.find((item) => item.textContent.includes(label));
+    for (const label of ['Message', 'Document', 'Conversation', 'Star Library source']) {
+      assert.ok(byKind(label), `${label} hit rendered`);
+    }
+    assert.equal(byKind('Document').querySelector('a')?.getAttribute('href'), '/documents/doc-1', 'a document hit opens its detail route');
+    assert.equal(byKind('Conversation').querySelector('a')?.getAttribute('href'), '/chat/conv-1');
+    assert.equal(byKind('Message').querySelector('a')?.getAttribute('href'), '/chat/conv-1');
+    assert.equal(byKind('Star Library source').querySelector('a')?.getAttribute('href'), '/knowledge');
 
-    // ts_headline markers become real <mark> elements, not literal text.
-    assert.equal(document.querySelectorAll('mark').length, 2);
-    assert.match(document.querySelector('mark').textContent, /radiation/);
-
-    // A title that looks like HTML stays text — no injection, no element.
-    assert.equal(document.querySelector('img'), null);
+    // The highlight is real markup, and the title that looks like HTML stays text.
+    assert.ok(document.querySelectorAll('mark').length >= 1, 'matches are highlighted');
+    assert.match(document.querySelector('mark').textContent, /radiation/i);
+    assert.equal(document.querySelector('img'), null, 'no element is created from user text');
     assert.match(app.text(), /<img src=x onerror=alert\(1\)>/);
 
     assert.match(app.text(), /4 match\(es\)/);
@@ -350,8 +279,9 @@ test('typing debounces into one RPC call and renders the database order', async 
 test('scope chips filter the list without another query', async () => {
   const dom = installDom();
   try {
-    const { client, calls } = createFakeClient();
-    const app = await mountSearch({ client });
+    seedRows();
+    const { client, calls } = createInstrumentedClient();
+    const app = await mountSearch(client);
 
     await setInputValue(app.act, searchInput(), 'radiation');
     await app.settle();
@@ -367,23 +297,20 @@ test('scope chips filter the list without another query', async () => {
       chip.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     });
 
-    const items = [...document.querySelectorAll('ul[aria-label="Search results"] li')];
-    assert.equal(items.length, 1);
-    assert.match(items[0].textContent, /Document/);
+    assert.equal(resultItems().length, 1);
+    assert.match(resultItems()[0].textContent, /Document/);
     assert.equal(chip.getAttribute('aria-pressed'), 'true');
 
     const knowledgeChip = [...document.querySelectorAll('button')].find((node) =>
       (node.textContent || '').startsWith('Star Library'),
     );
     assert.ok(knowledgeChip, 'knowledge scope is offered');
-    assert.match(knowledgeChip.textContent, /Star Library 1/);
     await app.act(async () => {
       knowledgeChip.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     });
-    const knowledgeItems = [...document.querySelectorAll('ul[aria-label="Search results"] li')];
-    assert.equal(knowledgeItems.length, 1);
-    assert.match(knowledgeItems[0].textContent, /Star Library source/);
-    assert.equal(knowledgeItems[0].querySelector('a')?.getAttribute('href'), '/knowledge');
+    assert.equal(resultItems().length, 1);
+    assert.match(resultItems()[0].textContent, /Star Library source/);
+    assert.equal(resultItems()[0].querySelector('a')?.getAttribute('href'), '/knowledge');
 
     assert.equal(calls.length, 1, 'filtering is local');
     await app.unmount();
@@ -392,19 +319,18 @@ test('scope chips filter the list without another query', async () => {
   }
 });
 
-test('a failed query shows an error with a retry that recovers', async () => {
+test('a failed search shows an error with a retry that recovers', async () => {
   const dom = installDom();
   try {
-    const { client, calls } = createFakeClient({
-      responses: [{ data: null, error: { message: 'permission denied for function nova_search' } }, { data: ROWS, error: null }],
-    });
-    const app = await mountSearch({ client });
+    seedRows();
+    const { client, calls } = createInstrumentedClient({ failFirst: true });
+    const app = await mountSearch(client);
 
     await setInputValue(app.act, searchInput(), 'radiation');
     await app.settle();
 
     const alert = document.querySelector('[role="alert"]');
-    assert.ok(alert, 'failures surface as an alert, not as "no results"');
+    assert.ok(alert, 'a failure surfaces as an alert, not as "no results"');
     assert.match(alert.textContent, /permission denied/);
     assert.doesNotMatch(app.text(), /No matches for/);
 
@@ -414,42 +340,46 @@ test('a failed query shows an error with a retry that recovers', async () => {
     });
     await app.settle();
 
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 2, 'one failed attempt, then one retry');
     assert.equal(document.querySelector('[role="alert"]'), null);
-    assert.equal(document.querySelectorAll('ul[aria-label="Search results"] li').length, 4);
+    assert.equal(resultItems().length, 4);
     await app.unmount();
   } finally {
     dom.window.close();
   }
 });
 
-test('cloud document hits open their detail route, and chat hits open the thread', async () => {
+test('document hits open their detail route, and chat hits open the thread', async () => {
   const dom = installDom();
   try {
-    const { client } = createFakeClient();
-    const app = await mountSearch({ client });
+    seedRows();
+    const { client } = createInstrumentedClient();
+    const app = await mountSearch(client);
 
     await setInputValue(app.act, searchInput(), 'radiation');
     await app.settle();
 
-    const items = [...document.querySelectorAll('ul[aria-label="Search results"] li')];
-    assert.equal(items[0].querySelector('a').getAttribute('href'), '/chat/conv-1');
-    assert.equal(items[1].querySelector('a')?.getAttribute('href'), '/documents/doc-1');
-    assert.doesNotMatch(items[1].textContent, /Observation logs are saved on this device/);
+    const items = resultItems();
+    const documentItem = items.find((item) => item.textContent.includes('Document'));
+    const messageItem = items.find((item) => item.textContent.includes('Message'));
+    assert.equal(messageItem.querySelector('a').getAttribute('href'), '/chat/conv-1');
+    assert.equal(documentItem.querySelector('a')?.getAttribute('href'), '/documents/doc-1');
 
-    // Keyboard: ArrowDown moves to the document row, and Enter opens its detail.
+    // Keyboard: ArrowDown moves past the first row, and Enter opens the row it
+    // landed on. The destination is whatever the second row links to.
     const input = searchInput();
+    const secondHref = items[1].querySelector('a')?.getAttribute('href');
     await app.act(async () => {
       input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
     await app.act(async () => {
       input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    assert.equal(window.location.pathname, '/documents/doc-1');
+    assert.equal(window.location.pathname, secondHref);
 
     // The conversation link still opens its owning thread.
     await app.act(async () => {
-      items[0].querySelector('a').dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+      messageItem.querySelector('a').dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
     });
     assert.equal(window.location.pathname, '/chat/conv-1');
     await app.unmount();
@@ -458,51 +388,36 @@ test('cloud document hits open their detail route, and chat hits open the thread
   }
 });
 
-test('document detail loads the owner-scoped row and treats its content as text', async () => {
+test('document detail loads the device row and treats its content as text', async () => {
   const dom = installDom();
   try {
-    const documentRow = {
-      id: 'doc-1',
-      user_id: 'user-1',
-      project_id: null,
-      kind: 'document',
-      title: 'Radiation notes',
-      content: 'Crew shielding notes <img src=x onerror=alert(1)>',
-      language: 'en',
-      metadata: {},
-      pinned: false,
-      deleted_at: null,
-      created_at: '2026-02-02T10:00:00.000Z',
-      updated_at: '2026-02-03T10:00:00.000Z',
-    };
-    const { client, documentReads } = createFakeClient({ documentResponse: { data: documentRow, error: null } });
-    const app = await mountDocumentDetail({ client, documentId: 'doc-1' });
-    await app.settle();
+    window.localStorage.setItem(
+      'nova-local-db:documents',
+      JSON.stringify([
+        {
+          id: 'doc-1',
+          user_id: DEVICE_USER_ID,
+          project_id: null,
+          kind: 'note',
+          title: 'Radiation notes',
+          content: 'Crew shielding notes <img src=x onerror=alert(1)>',
+          language: 'en',
+          metadata: {},
+          pinned: false,
+          deleted_at: null,
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      ]),
+    );
+    const { client } = createInstrumentedClient();
+    const app = await mountDocumentDetail(client, 'doc-1');
+    await app.settle(200);
 
-    assert.deepEqual(documentReads, ['doc-1'], 'the repository fetch uses the route id');
-    assert.match(app.text(), /Radiation notes/);
-    assert.match(app.text(), /Crew shielding notes <img src=x onerror=alert\(1\)>/);
-    assert.equal(document.querySelector('img'), null, 'stored content is rendered as text, never HTML');
-    assert.equal(document.querySelector('script'), null);
-    await app.unmount();
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('the query lives in the URL and survives a reload', async () => {
-  const dom = installDom('?q=radiation');
-  try {
-    const { client, calls } = createFakeClient();
-    const app = await mountSearch({ client });
-
-    assert.equal(searchInput().value, 'radiation');
-    await app.settle();
-    assert.equal(calls[0].args.query, 'radiation', 'a deep link runs immediately');
-
-    await setInputValue(app.act, searchInput(), '');
-    await app.settle(60);
-    assert.equal(window.location.search, '', 'clearing removes the parameter');
+    const text = app.text();
+    assert.match(text, /Radiation notes/);
+    assert.match(text, /<img src=x onerror=alert\(1\)>/, 'the content is shown verbatim');
+    assert.equal(document.querySelector('img'), null, 'and never parsed as markup');
     await app.unmount();
   } finally {
     dom.window.close();

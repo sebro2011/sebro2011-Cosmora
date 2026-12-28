@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
- * Deployment probe: why does the workspace say "Cloud workspace is not configured"?
+ * Deployment probe: is this deployment serving the app and the AI config route?
  *
- * Run it against the site that shows the banner (it needs network; the CI sandbox
- * does not have any):
+ * The workspace has no server-side data config any more — it runs on this
+ * device — so there are only two answers worth checking:
+ *
+ *   /api/nova/config   the provider config the AI surfaces read
+ *   /                the app shell
+ *
+ * Run it against the site (it needs network; this sandbox has none):
  *
  *   npm run check:deployment -- https://your-app.vercel.app
- *
- * It asks the three endpoints the app itself asks, prints the raw answer, and
- * turns it into the one sentence an operator can act on.
  */
 
 const base = (process.argv[2] || '').replace(/\/+$/, '');
@@ -17,12 +19,15 @@ if (!base) {
   process.exit(2);
 }
 
-const ENDPOINTS = ['/api/workspace/config', '/api/nova/config', '/'];
+const ENDPOINTS = [
+  { path: '/api/nova/config', expect: 'json' },
+  { path: '/', expect: 'html' },
+];
 
 const VERDICTS = {
   ok: {
-    meaning: 'The endpoint answered with JSON and a verdict.',
-    next: 'If the app still shows the banner, clear the site data (the probe result is cached per page load) and reload.',
+    meaning: 'The endpoint answered with the shape the app expects.',
+    next: 'Nothing to do — this part of the deployment is healthy.',
   },
   'route-missing': {
     meaning: 'The deployment is not serving this route at all (404).',
@@ -33,24 +38,20 @@ const VERDICTS = {
     next: 'Open the deployment logs in Vercel → Functions; a missing or malformed env var is the usual cause.',
   },
   'invalid-response': {
-    meaning: 'The request was answered by the app shell (HTML), not the API.',
+    meaning: 'The request was answered with the wrong content type (usually the app shell instead of JSON).',
     next: 'The rewrite fell through to index.html — confirm the function exists in this deployment and that the request path starts with /api/.',
   },
   unreachable: {
     meaning: 'No answer at all (DNS, offline, or a proxy blocking the request).',
-    next: 'Retry from the same network; if it always fails, check the deployment URL and any firewall/CSP in front of it.',
-  },
-  'not-configured': {
-    meaning: 'The route works, the deployment has no credentials.',
-    next: 'Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY on the environment that serves this URL, then redeploy.',
+    next: 'Retry from another network; if it always fails, check the deployment URL and any firewall in front of it.',
   },
 };
 
-async function probe(path) {
+async function probe({ path, expect }) {
   const url = base + path;
   const started = Date.now();
   try {
-    const response = await fetch(url, { headers: { Accept: 'application/json' } });
+    const response = await fetch(url, { headers: { Accept: expect === 'json' ? 'application/json' : 'text/html' } });
     const contentType = response.headers.get('content-type') || '';
     const text = await response.text();
     const elapsed = Date.now() - started;
@@ -58,11 +59,11 @@ async function probe(path) {
     let verdict = 'ok';
     if (response.status === 404) verdict = 'route-missing';
     else if (response.status >= 500) verdict = 'server-error';
-    else if (!contentType.includes('json')) verdict = 'invalid-response';
-    else {
+    else if (expect === 'json' && !contentType.includes('json')) verdict = 'invalid-response';
+    else if (expect === 'html' && !/text\/html/.test(contentType)) verdict = 'invalid-response';
+    else if (expect === 'json') {
       try {
-        const body = JSON.parse(text);
-        if (body && body.enabled === false) verdict = 'not-configured';
+        JSON.parse(text);
       } catch {
         verdict = 'invalid-response';
       }
@@ -85,8 +86,8 @@ async function probe(path) {
 console.log(`\nProbing ${base}\n${'='.repeat(60)}`);
 
 const results = [];
-for (const path of ENDPOINTS) {
-  const result = await probe(path);
+for (const endpoint of ENDPOINTS) {
+  const result = await probe(endpoint);
   results.push(result);
   console.log(`\n${result.path}`);
   console.log(`  status       ${result.status || '(no response)'} in ${result.elapsed}ms`);
@@ -97,14 +98,12 @@ for (const path of ENDPOINTS) {
   console.log(`  next step    ${verdict.next}`);
 }
 
-const config = results[0];
+const failed = results.filter((result) => result.verdict !== 'ok');
 console.log(`\n${'='.repeat(60)}`);
-if (config.verdict === 'ok' || config.verdict === 'not-configured') {
-  console.log(config.verdict === 'ok'
-    ? 'The cloud config endpoint is healthy. This is not a deployment problem.'
-    : 'The endpoint is healthy but the deployment has no Supabase credentials.');
-  process.exit(config.verdict === 'ok' ? 0 : 1);
+if (failed.length === 0) {
+  console.log('Every probed endpoint is healthy. The workspace itself needs no server data call.');
+  process.exit(0);
 }
 
-console.log('The cloud config endpoint is not healthy — see the verdict above.');
+console.log(`${failed.length} endpoint(s) unhealthy — see the verdicts above.`);
 process.exit(1);

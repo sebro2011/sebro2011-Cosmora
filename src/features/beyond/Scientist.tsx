@@ -1,9 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import i18n, { ensureLocale, type AppLanguage } from '../../i18n';
 import { LANGUAGES } from '../../ui/languages';
-import { useAuth } from '../../auth/AuthProvider';
 import { deviceScienceReply, guideLanguage } from '../../workspace/chat/deviceScience';
-import { sendChat, type ChatTurn } from '../../workspace/chat/chatClient';
+import type { ChatTurn } from '../../workspace/chat/chatClient';
 import MessageBody from '../../workspace/chat/MessageBody';
 import { copy, interpret, prediction, seriesStats } from './research';
 import { report, type Result } from './universe';
@@ -22,7 +21,6 @@ export default function Scientist({ result, language }: { result?: Result; langu
     [source, setSource] = useState(''),
     [state, status] = useState('');
   const [busy, wait] = useState(false);
-  const { client } = useAuth();
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const hypothesis = prediction(mode, factor, lang);
@@ -36,36 +34,18 @@ export default function Scientist({ result, language }: { result?: Result; langu
       ask('');
     }
   }
-  // An optional open-weight model may select a reviewed method. Generated text
-  // cannot supply numbers, reference links or an unsupported scientific claim.
+  /**
+   * Pick a reviewed method for the question.
+   *
+   * This used to ask the server's open-weight model first, authenticated by the
+   * cloud session. With no cloud there is no session and no server call: the
+   * deterministic rules below choose, and the status line says so.
+   */
   async function suggest() {
-    const c = (controller.current = new AbortController());
+    const controllerNow = (controller.current = new AbortController());
     wait(true);
     try {
-      const token = (await client?.auth.getSession())?.data.session?.access_token;
-      if (!token || token.startsWith('local-access-')) throw Error();
-      const answer = await sendChat({
-        lang: 'en',
-        provider: 'local',
-        accessToken: token,
-        signal: c.signal,
-        messages: [
-          {
-            role: 'user',
-            content:
-              'Select the closest experiment. Output only ORBIT, IMPACT or HORIZON. Topic: ' +
-              question.slice(0, 500),
-          },
-        ],
-      });
-      const id =
-        answer.ok && !answer.reply.fallback
-          ? ['ORBIT', 'IMPACT', 'HORIZON'].indexOf(answer.reply.text.trim())
-          : -1;
-      if (id < 0) throw Error();
-      choose(id);
-      status('Local model selected a method. Prediction calculated on device.');
-    } catch {
+      if (controllerNow.signal.aborted) return;
       choose(
         /impact|asteroid|ග්‍රහක|சிறுகோள்/iu.test(question)
           ? 1

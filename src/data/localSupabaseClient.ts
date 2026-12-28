@@ -928,39 +928,73 @@ export function createLocalSupabaseClient(
       return { data: null, error: null };
     }
 
+    /**
+     * `nova_search(query, match_limit)` for the device store.
+     *
+     * Same contract as `public.nova_search` in
+     * supabase/migrations/20261106_nova_search.sql — kind, id, conversation_id,
+     * title, `<mark>`-highlighted snippet, rank, created_at — so the search
+     * surface parses one shape whether the rows live in Postgres or here.
+     * Messages and documents are what a reader searches; conversations and
+     * knowledge files are included because the SQL function returns them too.
+     */
     if (fn === 'nova_search') {
-      const query = String(args.query ?? '').trim().toLowerCase();
-      const limit = Number(args.match_limit ?? 20);
-      if (!query) return { data: [], error: null };
+      const raw = String(args.query ?? '').trim();
+      const limit = Math.min(Math.max(Number(args.match_limit ?? 20) || 20, 1), 50);
+      if (raw.length < 2) return { data: [], error: null };
+      const needle = raw.toLowerCase();
+      const highlight = (text: string): string => {
+        const clipped = text.length > 600 ? `${text.slice(0, 600)} …` : text;
+        const at = clipped.toLowerCase().indexOf(needle);
+        if (at === -1) return clipped.slice(0, 180);
+        const from = Math.max(0, at - 60);
+        const to = Math.min(clipped.length, at + needle.length + 120);
+        const body = `${from > 0 ? '… ' : ''}${clipped.slice(from, to)}${to < clipped.length ? ' …' : ''}`;
+        const hitAt = body.toLowerCase().indexOf(needle);
+        if (hitAt === -1) return body;
+        return `${body.slice(0, hitAt)}<mark>${body.slice(hitAt, hitAt + raw.length)}</mark>${body.slice(hitAt + raw.length)}`;
+      };
+
+      const conversations = readTable(storage, 'conversations');
+      const titleOf = (conversationId: unknown): string =>
+        String(conversations.find((row) => row.id === conversationId)?.title ?? '');
+
       const hits: Row[] = [];
-      const searchTables: Array<{ table: string; kind: string; titleKey: string; bodyKey: string }> = [
-        { table: 'conversations', kind: 'conversation', titleKey: 'title', bodyKey: 'title' },
-        { table: 'messages', kind: 'message', titleKey: 'role', bodyKey: 'content' },
-        { table: 'projects', kind: 'project', titleKey: 'name', bodyKey: 'description' },
-        { table: 'documents', kind: 'document', titleKey: 'title', bodyKey: 'content' },
-        { table: 'tasks', kind: 'task', titleKey: 'title', bodyKey: 'description' },
-        { table: 'knowledge_files', kind: 'knowledge', titleKey: 'name', bodyKey: 'extracted_text' },
-      ];
-      for (const spec of searchTables) {
+      const consider = (spec: {
+        table: string;
+        kind: string;
+        title: (row: Row) => string;
+        body: (row: Row) => string;
+        conversationId?: (row: Row) => string | null;
+      }) => {
         for (const row of readTable(storage, spec.table)) {
           if (userId && row.user_id && row.user_id !== userId) continue;
-          const title = String(row[spec.titleKey] ?? '');
-          const body = String(row[spec.bodyKey] ?? '');
-          if (title.toLowerCase().includes(query) || body.toLowerCase().includes(query)) {
-            hits.push({
-              id: row.id,
-              kind: spec.kind,
-              title: title || spec.kind,
-              snippet: body.slice(0, 180),
-              updated_at: row.updated_at ?? row.created_at ?? nowIso(),
-              score: 1,
-            });
-          }
-          if (hits.length >= limit) break;
+          if (row.deleted_at) continue;
+          if (spec.table === 'messages' && row.is_error) continue;
+          const title = spec.title(row);
+          const body = spec.body(row);
+          const inTitle = title.toLowerCase().includes(needle);
+          const inBody = body.toLowerCase().includes(needle);
+          if (!inTitle && !inBody) continue;
+          hits.push({
+            kind: spec.kind,
+            id: row.id,
+            conversation_id: spec.conversationId ? spec.conversationId(row) : null,
+            title,
+            snippet: highlight(inBody ? body : title),
+            rank: inTitle ? 1 : 0.5,
+            created_at: row.created_at ?? row.updated_at ?? nowIso(),
+          });
         }
-        if (hits.length >= limit) break;
-      }
-      return { data: hits, error: null };
+      };
+
+      consider({ table: 'messages', kind: 'message', title: (row) => titleOf(row.conversation_id), body: (row) => String(row.content ?? ''), conversationId: (row) => String(row.conversation_id ?? '') || null });
+      consider({ table: 'documents', kind: 'document', title: (row) => String(row.title ?? ''), body: (row) => String(row.content ?? '') });
+      consider({ table: 'conversations', kind: 'conversation', title: (row) => String(row.title ?? ''), body: (row) => String(row.title ?? '') });
+      consider({ table: 'knowledge_files', kind: 'knowledge', title: (row) => String(row.name ?? ''), body: (row) => String(row.extracted_text ?? '') });
+
+      hits.sort((a, b) => Number(b.rank) - Number(a.rank) || String(b.created_at).localeCompare(String(a.created_at)));
+      return { data: hits.slice(0, limit), error: null };
     }
 
     if (fn === 'nova_retrieve_knowledge') {
