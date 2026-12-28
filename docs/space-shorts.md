@@ -249,12 +249,15 @@ submission is acknowledged only after the database confirms a pending record.
    an older, differently shaped schema. The script creates the private videos,
    reports, moderators and shared rate-limit tables, their constraints, and
    transactional moderation functions.
-2. Enable Supabase email/password Auth, require email confirmation, configure
-   the site URL and allow the `/cosmovision` confirmation redirect for each
-   intended origin. Configure Supabase's Auth rate limits, CAPTCHA/abuse
-   protection, password policy and email provider before opening registration.
-   Consider MFA and a documented recovery process for moderators. The UI keeps
-   sessions in memory only, so users sign in again after a reload or tab close.
+2. **The app no longer signs anyone in.** The sign-in, sign-up, upload, report
+   and moderation UI was removed with the workspace's account model: CosmoVision
+   in this app is a read-only view of the public, approved feed. The server routes
+   below still exist and still verify bearer tokens, so a different client (or a
+   fork that re-adds an account flow) can use them; enabling Supabase Auth is
+   only meaningful for that. If you do re-add one: require email confirmation,
+   configure the site URL and the `/cosmovision` confirmation redirect, set Auth
+   rate limits, CAPTCHA and a password policy, keep sessions in memory, and
+   document a moderator recovery process.
 3. Add `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (or legacy
    `SUPABASE_ANON_KEY`), and `SUPABASE_SERVICE_ROLE_KEY` to the **server**
    environment, along with `YOUTUBE_API_KEY`. The Supabase URL must be an HTTPS
@@ -270,10 +273,10 @@ submission is acknowledged only after the database confirms a pending record.
    identifiers or credentials. Moderator authorization is checked on the server
    against this table for every moderation operation, and checked again inside
    the transactional database functions. Revoke a moderator by deleting that
-   row. Use the UI's Moderation button after signing in to approve or reject
-   pending links, dismiss reports, and take down approved links.
+   row. Moderation is a server capability (`POST /api/community/moderation/:id`)
+   called with that moderator's token; the app has no button for it any more.
 5. Verify end-to-end against the configured project before enabling public
-   use: sign-up/confirmation, authenticated submission, duplicate detection,
+   use: authenticated submission, duplicate detection,
    non-moderator denial, approval, public visibility, reporting, dismissal,
    takedown, rate limits, regional playback and key secrecy. A config flag only
    says variables are present; it does not prove that the schema, keys or Auth

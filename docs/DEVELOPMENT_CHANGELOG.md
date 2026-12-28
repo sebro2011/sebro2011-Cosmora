@@ -3,6 +3,57 @@
 Newest first. Every entry states what changed, which files, and how it was verified.
 Nothing here is a plan; if it was not executed it is not listed.
 
+## 2026-12-28 — Sign-in and sign-up are gone, not just hidden
+
+### What changed
+
+- **The account API is deleted, not unreachable.** `localSupabaseClient.auth` no
+  longer has `signInWithPassword`, `signUp`, `signOut`, `resetPasswordForEmail`,
+  `updateUser` or `resend`, and the PBKDF2 helpers (`hashPassword`,
+  `verifyPassword`) went with them. A stored device identity is now
+  `{ id, createdAt, userMetadata }` — no email, no password hash. `enterDeviceMode()`
+  is the only way a session exists, and nothing ends it, so the
+  `LOCAL_DEVICE_MODE_KEY` sign-out marker was removed too.
+- **CosmoVision's community tools are gone.** `src/features/space-shorts/CommunityTools.tsx`
+  was deleted: it held the only remaining email/password form in the app, plus
+  the upload, "my submissions", moderation and report dialogs — every one of them
+  gated on a bearer token the app can no longer obtain. CosmoVision keeps the
+  public, approved community feed (read-only) and no longer renders an account
+  affordance at all.
+- **The last "Sign in…" copy is replaced.** The community page and the science
+  groups asked readers to sign in before posting; they now ask for a nickname on
+  the profile page, which is the only thing that actually gated them. NOVA
+  Intelligence's `wsIntelAuthRequired` / `wsIntelAuthOwnerOnly` say what is true:
+  the device has no server account, and the engine only accepts one (en/si/ta).
+- **Unused copy is deleted, in every locale.** 71 retired `sf*` keys (sign-in,
+  upload, moderation, report) were removed from `src/i18n/{en,si,ta}/scienceFeed.ts`;
+  key parity still holds exactly.
+- **Docs follow.** `docs/space-shorts.md` documents the server routes as a
+  capability for other clients rather than a UI; `docs/NOVA_OPENROUTER.md`,
+  `docs/NOVA_INSTALLATION_GUIDE.md` and `docs/NOVA_WORKSPACE_V5.md` no longer tell
+  operators to configure Supabase Auth for a workspace that has no sign-in.
+
+### Verified
+
+- `npm run lint` — clean (`tsc --noEmit` + ESLint).
+- `npm run test:device-auth` — 9 pass. The suite was rewritten: it now asserts
+  that the client exposes **no** sign-in/sign-up/sign-out/password API, that
+  entering device mode twice keeps one identity, that a reload re-reads it, and
+  that community rows stay owned because nothing can sign the device out.
+- `npm test` — 1595 pass / 0 fail across 149 files (three fewer than the previous
+  run: the password and sign-out cases are gone with the code they tested).
+- `npm run test:phase8c` — 7 pass, after dropping an assertion that pinned a
+  translation for the deleted `sfUrl` upload copy.
+- `npm run test:community-ui`, `test:space-videos`, `test:workspace-auth`,
+  `test:workspace-dom`, `test:lang-sync` — all green.
+- `npm run test:docs-links` and `test:hygiene` — green.
+- `npm run smoke:space-ui` — **not run**: it needs Playwright, which this sandbox
+  does not have. Its mocked community flow was rewritten anyway (the old one
+  clicked a Sign in button that no longer exists), and it now asserts the absence
+  of account controls instead.
+
+---
+
 ## 2026-12-28 — The workspace is device-only: the cloud workspace is gone
 
 ### What changed

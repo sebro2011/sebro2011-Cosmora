@@ -14,7 +14,7 @@ breaking the existing app. Written for the repository at
 | npm | 10+ | scripts |
 | Disk | ~300 MB with `node_modules`; the database starts empty | |
 | Optional | Ollama ≥ 0.3, or llama.cpp / vLLM / LM Studio | actual local generation |
-| Optional | Supabase project | hosted sign-in and owner-gated L.I.F.E. API; offline local mode does not need it |
+| Optional | Supabase project | owner-gated L.I.F.E. API only — the workspace has no sign-in and never calls it |
 
 `node:sqlite` prints an ExperimentalWarning on Node 22. It is expected and does
 not affect behaviour.

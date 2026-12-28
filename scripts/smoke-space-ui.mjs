@@ -224,8 +224,9 @@ try {
     }
     for (const width of [320, 390, 768, 1280]) await noOverflow(width);
     await page.setViewportSize({ width: 320, height: 800 });
-    await page.locator('.ss-community-actions .ss-primary-action').click(); await page.getByRole('dialog').waitFor();
-    await noOverflow(320); await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    // There is no account UI any more: the page must not offer one at any width.
+    assert.equal(await page.getByRole('button', { name: /^(Sign in|Sign up|Create account|Upload video)$/ }).count(), 0,
+      'CosmoVision offers no sign-in or upload control');
   }
   await page.setViewportSize({ width: 1280, height: 900 }); await checkAxe();
   assert.deepEqual(errors, [], 'no browser exceptions in the unconfigured feed');
@@ -250,71 +251,39 @@ try {
   await page.unroute('**/api/space-videos?*', delayOldPage);
   await page.getByRole('button', { name: 'All topics', exact: true }).click();
 
-  // Simulate an explicitly configured Supabase project and real HTTP outcomes.
-  // These are browser mocks, not evidence of a live deployment or credentials.
+  // The community feed is public and read-only now: no account, no upload, no
+  // report. These are browser mocks of the public endpoints, not evidence of a
+  // live deployment.
   const id1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; const id2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  const access = 'mocked-access-token-for-ui-testing'; const requests = []; let attempts = 0;
-  let pending = [{ id: id2, videoId: 'COMMUNITY02', title: 'Awaiting moderation', description: 'A community astronomy lesson.', category: 'universe', channelTitle: 'Creator', createdAt: '2026-01-01' }];
-  let approved = [{ id: id1, videoId: 'COMMUNITY01', title: 'Community astronomy', channelTitle: 'Creator' }];
-  let reports = [{ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', videoId: id1, title: 'Community astronomy', reason: 'Please review this', createdAt: '2026-01-01' }];
+  const requests = [];
   const video1 = { id: 'COMMUNITY01', communityId: id1, title: 'Community astronomy', description: 'A community astronomy lesson.', channelTitle: 'Creator', officialAgency: false, categories: ['universe'] };
   const duplicate = { id: '0rHUDWjR5gg', communityId: id2, title: 'Approved shared astronomy', description: 'An astronomy introduction.', channelTitle: 'CrashCourse', officialAgency: false, categories: ['universe'] };
   const video2 = { id: 'COMMUNITY02', communityId: id2, title: 'More community astronomy', description: 'A second community astronomy lesson.', channelTitle: 'Creator', officialAgency: false, categories: ['universe'] };
-  const fulfill = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' }, body: JSON.stringify(body) });
-  await page.route('https://example.supabase.co/**', async (route) => {
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' } });
-    if (route.request().url().includes('/auth/v1/token')) return fulfill(route, { access_token: access, token_type: 'bearer', expires_in: 3600, refresh_token: 'fake-refresh-token', user: { id: '11111111-1111-4111-8111-111111111111', aud: 'authenticated', role: 'authenticated', email: 'tester@example.test' } });
-    if (route.request().url().includes('/auth/v1/logout')) return fulfill(route, {});
-    return route.abort();
-  });
+  const fulfill = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route('**/api/community/**', async (route) => {
-    const req = route.request(); const url = new URL(req.url()); requests.push({ path: url.pathname, auth: req.headers().authorization, body: req.postData() });
-    if (url.pathname.endsWith('/config')) return fulfill(route, { enabled: true, url: 'https://example.supabase.co', publicKey: 'sb_publishable_fake' });
-    if (url.pathname.endsWith('/videos') && req.method() === 'GET') return fulfill(route, { source: 'community', items: url.searchParams.has('pageToken') ? [video2] : [video1, duplicate], nextPageToken: url.searchParams.has('pageToken') ? null : 'p.12' });
-    if (url.pathname.endsWith('/me')) return fulfill(route, { moderator: true, submissions: attempts > 1 ? [{ id: id2, title: 'A journey to Mars', status: 'pending', createdAt: '2026-01-01' }] : [] });
-    if (url.pathname.endsWith('/submissions')) { attempts++; return attempts === 1 ? fulfill(route, { error: 'duplicate' }, 409) : fulfill(route, { status: 'pending' }, 201); }
-    if (url.pathname.endsWith(`/videos/${id1}/report`)) return fulfill(route, { status: 'received' }, 201);
-    if (url.pathname.endsWith('/moderation') && req.method() === 'GET') return fulfill(route, { pending, approved, reports });
-    if (url.pathname.endsWith(`/moderation/${id2}`)) { pending = []; return fulfill(route, { status: 'approved' }); }
-    if (url.pathname.endsWith(`/moderation/${id1}`)) { approved = []; reports = []; return fulfill(route, { status: 'rejected' }); }
-    if (url.pathname.endsWith('/dismiss')) { reports = []; return fulfill(route, { status: 'resolved' }); }
+    const req = route.request(); const url = new URL(req.url());
+    requests.push({ path: url.pathname, auth: req.headers().authorization, method: req.method() });
+    if (url.pathname.endsWith('/videos') && req.method() === 'GET') {
+      return fulfill(route, { source: 'community', items: url.searchParams.has('pageToken') ? [video2] : [video1, duplicate], nextPageToken: url.searchParams.has('pageToken') ? null : 'p.12' });
+    }
     return fulfill(route, { error: 'not-found' }, 404);
   });
   await page.reload({ waitUntil: 'domcontentloaded' }); await page.getByText('Community astronomy', { exact: true }).first().waitFor();
   assert.equal(await page.locator('.ss-video-card').count(), 10, 'all feed merges and deduplicates both sources');
   await page.getByRole('button', { name: 'Load more' }).click();
   await page.waitForFunction(() => document.querySelectorAll('.ss-video-card').length === 17);
-  await page.getByRole('button', { name: 'Upload video' }).click();
-  const configured = page.getByRole('dialog', { name: 'Share a science video' }); await configured.waitFor();
-  await configured.getByLabel('Email').fill('tester@example.test'); await configured.getByLabel('Password').fill('password-for-mock');
-  await configured.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await configured.getByText('Signed in for this session.').waitFor();
-  await configured.getByLabel('YouTube URL').fill('https://youtu.be/abcdefghijk');
-  await configured.getByLabel('Title', { exact: true }).fill('A journey to Mars');
-  await configured.getByLabel('Description', { exact: true }).fill('A real educational video about Mars.');
-  await configured.getByRole('combobox').selectOption('missions');
-  await configured.getByRole('checkbox').check();
-  await configured.getByRole('button', { name: 'Submit for review' }).click();
-  await configured.getByRole('alert').filter({ hasText: 'already been submitted' }).waitFor();
-  assert.equal(await configured.getByText(/Submission received/).count(), 0, 'no success on backend rejection');
-  await configured.getByRole('button', { name: 'Submit for review' }).click();
-  await configured.getByText(/Submission received/).waitFor(); assert.equal(attempts, 2);
-  assert.ok(requests.filter((r) => r.path.endsWith('/submissions')).every((r) => r.auth === `Bearer ${access}`));
-  assert.equal(await page.evaluate((token) => JSON.stringify(localStorage).includes(token), access), false, 'session token is not persisted to local storage');
-  await page.keyboard.press('Escape'); await configured.waitFor({ state: 'hidden' });
-  await page.getByRole('button', { name: 'My submissions' }).click();
-  await page.getByRole('dialog', { name: 'Your submissions' }).getByText('Pending review').waitFor(); await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Moderation', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Moderation' }); await review.getByText('Awaiting moderation').waitFor();
-  await review.getByRole('button', { name: 'Approve', exact: true }).click(); await review.getByText('Review updated.').waitFor();
-  await review.getByRole('button', { name: 'Dismiss report', exact: true }).click(); await review.getByText('No open reports.').waitFor();
-  await page.keyboard.press('Escape');
+  assert.equal(requests.every((call) => call.method === 'GET'), true, 'the feed only ever reads');
+  assert.equal(requests.every((call) => !call.auth), true, 'no bearer token is sent because there is no account');
+
   await page.getByRole('tab', { name: 'Community videos' }).click(); await page.getByText('Community astronomy', { exact: true }).first().waitFor();
   await page.locator('.ss-video-card').filter({ hasText: 'Community astronomy' }).getByRole('button').first().click();
-  await page.getByRole('button', { name: 'Report video' }).click();
-  const reportDialog = page.getByRole('dialog', { name: 'Report a community video' });
-  await reportDialog.getByLabel('Why should this be reviewed?').fill('This needs a moderator review.');
-  await reportDialog.getByRole('button', { name: 'Send report' }).click(); await reportDialog.getByText('Report received for moderator review.').waitFor();
-  await page.keyboard.press('Escape'); assert.deepEqual(errors, [], 'no browser exceptions in mocked community flow');
+  assert.equal(await page.getByRole('button', { name: 'Report video' }).count(), 0, 'reporting needs an account, so the control is gone');
+  assert.equal(await page.getByRole('button', { name: /^(Sign in|Sign up|Create account|Upload video|My submissions|Moderation)$/ }).count(), 0,
+    'no account affordance is rendered');
+  assert.equal(await page.getByRole('textbox', { name: 'Password' }).count(), 0, 'no password field exists');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'All videos' }).click();
+  await page.waitForTimeout(200);
+  assert.deepEqual(errors, [], 'no browser exceptions in mocked community flow');
   console.log('CosmoVision browser smoke passed (YouTube and community mocked; no real playback or live backend tested).');
 } finally { await browser.close(); }
