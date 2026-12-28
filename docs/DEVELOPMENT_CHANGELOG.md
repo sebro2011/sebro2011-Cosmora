@@ -3,6 +3,55 @@
 Newest first. Every entry states what changed, which files, and how it was verified.
 Nothing here is a plan; if it was not executed it is not listed.
 
+## 2026-12-28 — One device store: chat moves into the workspace tables
+
+### What changed
+
+- **Chat is now rows in the same tables as everything else.** `useChatData` was
+  rewritten to use `conversationRepo` / `messageRepo` exclusively; `deviceOnly`,
+  the `local` shortcut and the "keep chats on this device" preference are gone.
+  A thread is `nova-local-db:conversations` + `nova-local-db:messages`, owned by
+  `device-local-user`, which is also why search can find it and export carries it
+  — before this, a chat thread was invisible to `nova_search`.
+- **The old chat store is imported once.** `src/workspace/chat/localChat.ts` and
+  `chatStorage.ts` were deleted; on the first open of the device client, a
+  `nova_local_chat_v1` payload is validated, re-keyed to the device identity,
+  written into the tables, and the key is removed (unreadable payloads are kept,
+  not destroyed). `scripts/test-workspace-chat.mjs` and
+  `scripts/test-phase7-1-remediation.mjs` both exercise that path.
+- **The bound lives in the data plane.** `localSupabaseClient` caps the two
+  tables that grow with every message — 40 conversations, 800 messages, 20 000
+  characters per message, 120 per title — dropping the oldest rows first. The
+  cap applies to any writer, including a cloud export import, so it cannot be
+  bypassed by a new surface.
+- **Settings loses a switch that no longer meant anything.** "Keep chats on this
+  device" (and its three copy keys, en/si/ta) are gone; the chat rail no longer
+  claims to sync, and says "Opening the store on this device…" while it opens
+  instead of offering a sign-in.
+- **Dead cloud retrieval removed** from `ChatSurface`: the workspace-document
+  RPC branch could never run once `deviceOnly` was true, so evidence now comes
+  from the device records only.
+
+### Verified
+
+- `npm run lint` — clean (`tsc --noEmit` + ESLint).
+- `npm test` — **1597 pass / 0 fail** across 149 files.
+- `npm run test:workspace-chat` — 28 pass (was 26): the suite seeds device
+  tables, asserts the rows are owned by `device-local-user`, checks the caps and
+  clamps through the adapter, and imports a legacy thread.
+- `npm run test:workspace-settings` — 11 pass, including a new case asserting
+  there is *no* chat-storage switch and no `nova_chat_local_only` write.
+- `npm run test:phase7-1` — 12 pass against a seeded `nova_local_chat_v1`, i.e.
+  the migration path as well as the live-region behaviour.
+- `npm run build` + `check:pwa` + `check:bundle-size` — 153 precached entries,
+  entry 94.1 kB gzip (was 93.7), all JS 2066.8 kB, within budget.
+- `npm run audit:env` — 53 variables, 0 undocumented, no secret in browser code.
+- `npm run smoke:space-ui` / `test:e2e` — still **NOT MEASURED**: Playwright is
+  not installed, and its Chromium download is blocked in this sandbox
+  (`playwright install chromium` fails at the CDN). Nothing was left installed.
+
+---
+
 ## 2026-12-28 — Sign-in and sign-up are gone, not just hidden
 
 ### What changed

@@ -36,12 +36,29 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export const LOCAL_AUTH_STORAGE_KEY = 'nova-auth';
 /** The device identity's user id. Never an email account, never a password. */
 export const DEVICE_USER_ID = 'device-local-user';
-/** Marks that this browser chose device mode, so the UI can say so honestly. */
 /** Rows written before the device identity existed used this owner id. */
 export const LEGACY_DEVICE_OWNER = 'local-workspace-user';
 export const LOCAL_ACCOUNTS_KEY = 'nova-local-accounts';
 export const LOCAL_DB_PREFIX = 'nova-local-db:';
 export const LOCAL_STORAGE_PREFIX = 'nova-local-storage:';
+/**
+ * The chat store that preceded the tables. Its rows are imported once, on the
+ * first open of the device client, and the key is removed: one store, one place
+ * a thread can be.
+ */
+export const LEGACY_CHAT_KEY = 'nova_local_chat_v1';
+
+/**
+ * Storage bounds for the two tables that grow with every message.
+ *
+ * `localStorage` is a few megabytes and shared with everything else this app
+ * writes, so the tables that a conversation can grow without limit are capped
+ * here, in the data plane, rather than in whichever surface happens to write.
+ * The oldest rows go first; nothing else is touched.
+ */
+const TABLE_ROW_CAPS: Record<string, number> = { conversations: 40, messages: 800 };
+const MESSAGE_CONTENT_LIMIT = 20_000;
+const CONVERSATION_TITLE_LIMIT = 120;
 
 type Row = Record<string, unknown>;
 
@@ -132,7 +149,98 @@ function readTable(storage: StorageBackend, table: string): Row[] {
 }
 
 function writeTable(storage: StorageBackend, table: string, rows: Row[]): void {
-  writeJson(storage, `${LOCAL_DB_PREFIX}${table}`, rows);
+  writeJson(storage, `${LOCAL_DB_PREFIX}${table}`, capRows(table, rows));
+}
+
+/** Longest-lived rows survive; see `TABLE_ROW_CAPS`. */
+function capRows(table: string, rows: Row[]): Row[] {
+  const cap = TABLE_ROW_CAPS[table];
+  if (!cap || rows.length <= cap) return rows;
+  const stamp = (row: Row) => String(row.created_at ?? '');
+  return [...rows].sort((a, b) => stamp(a).localeCompare(stamp(b))).slice(-cap);
+}
+
+/** Text columns that a single row must not be able to exceed. */
+function clampColumns(table: string, row: Row): Row {
+  if (table === 'messages' && typeof row.content === 'string' && row.content.length > MESSAGE_CONTENT_LIMIT) {
+    return { ...row, content: row.content.slice(0, MESSAGE_CONTENT_LIMIT) };
+  }
+  if (table === 'conversations' && typeof row.title === 'string' && row.title.length > CONVERSATION_TITLE_LIMIT) {
+    return { ...row, title: row.title.slice(0, CONVERSATION_TITLE_LIMIT) };
+  }
+  return row;
+}
+
+/**
+ * Import the pre-tables chat store into `conversations` / `messages`.
+ *
+ * The old shape was `{ version: 1, conversations: ConversationRow[], messages: MessageRow[] }`
+ * with `user_id: 'local-guest'`. Rows keep their ids (so links survive), are
+ * re-keyed to the device identity, and land in the same tables the rest of the
+ * workspace uses — which is also what makes them findable by search.
+ */
+function importLegacyChat(storage: StorageBackend): void {
+  const raw = storage.getItem(LEGACY_CHAT_KEY);
+  if (!raw) return;
+  let parsed: { conversations?: unknown; messages?: unknown } | null = null;
+  try {
+    parsed = JSON.parse(raw) as { conversations?: unknown; messages?: unknown };
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || !Array.isArray(parsed.conversations) || !Array.isArray(parsed.messages)) {
+    // Unreadable: keep the bytes rather than silently destroying a thread.
+    return;
+  }
+  const isConversation = (row: unknown): row is Row => {
+    const value = row as Row | null;
+    return !!value && typeof value.id === 'string' && typeof value.title === 'string';
+  };
+  const isMessage = (row: unknown): row is Row => {
+    const value = row as Row | null;
+    return !!value && typeof value.id === 'string' && typeof value.conversation_id === 'string'
+      && typeof value.content === 'string';
+  };
+  const conversations: Row[] = parsed.conversations.filter(isConversation).map((row) => ({
+    ...row,
+    user_id: DEVICE_USER_ID,
+    archived: row.archived === true,
+    pinned: row.pinned === true,
+    project_id: row.project_id ?? null,
+    deleted_at: row.deleted_at ?? null,
+    created_at: row.created_at ?? nowIso(),
+    updated_at: row.updated_at ?? nowIso(),
+    last_message_at: row.last_message_at ?? row.updated_at ?? nowIso(),
+  }));
+  const byId = new Set(conversations.map((row) => row.id as string));
+  const messages: Row[] = parsed.messages.filter(isMessage)
+    .filter((row) => byId.has(row.conversation_id as string))
+    .map((row, index) => ({
+      ...row,
+      user_id: DEVICE_USER_ID,
+      role: row.role ?? 'user',
+      provider: row.provider ?? null,
+      model: row.model ?? null,
+      is_error: row.is_error === true,
+      seq: typeof row.seq === 'number' ? row.seq : index + 1,
+      created_at: row.created_at ?? nowIso(),
+      updated_at: row.updated_at ?? nowIso(),
+    }))
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+    .map((row, index) => ({ ...row, seq: index + 1 }));
+
+  const existing = readTable(storage, 'conversations');
+  const existingIds = new Set(existing.map((row) => row.id));
+  const knownMessages = new Set(readTable(storage, 'messages').map((row) => row.id));
+  writeTable(storage, 'conversations', [
+    ...existing,
+    ...conversations.filter((row) => !existingIds.has(row.id as string)),
+  ]);
+  writeTable(storage, 'messages', [
+    ...readTable(storage, 'messages'),
+    ...messages.filter((row) => !knownMessages.has(row.id as string)),
+  ]);
+  storage.removeItem(LEGACY_CHAT_KEY);
 }
 
 function matchLike(value: unknown, pattern: string, caseInsensitive: boolean): boolean {
@@ -426,7 +534,7 @@ class LocalQueryBuilder {
         ...item,
         ...(user ? { [ownerKey]: user, status: 'local' } : {}),
       }));
-      writeTable(this.storage, this.table, [...rows, ...inserted]);
+      writeTable(this.storage, this.table, [...rows, ...inserted.map((row) => clampColumns(this.table, row))]);
       return this.shape(inserted, this.wantCount ? inserted.length : null);
     }
 
@@ -452,7 +560,7 @@ class LocalQueryBuilder {
           touched.push(created);
         }
       }
-      writeTable(this.storage, this.table, nextRows);
+      writeTable(this.storage, this.table, nextRows.map((row) => clampColumns(this.table, row)));
       return this.shape(touched, this.wantCount ? touched.length : null);
     }
 
@@ -463,7 +571,7 @@ class LocalQueryBuilder {
         result.push(updated);
         return updated;
       });
-      writeTable(this.storage, this.table, nextRows);
+      writeTable(this.storage, this.table, nextRows.map((row) => clampColumns(this.table, row)));
       return this.shape(result, this.wantCount ? result.length : null);
     }
 
@@ -844,8 +952,9 @@ export function createLocalSupabaseClient(
   };
 
   // The device session exists from the first open, and nothing ends it.
-  if (options.deviceMode && !readSession()) {
-    startDeviceSession();
+  if (options.deviceMode) {
+    if (!readSession()) startDeviceSession();
+    importLegacyChat(storage);
   }
 
   const client = {

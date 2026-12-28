@@ -419,27 +419,21 @@ test('an invalid model id is shown as a configuration problem, not an outage', a
   }
 });
 
-test('"keep chats on this device" is offered as a real switch and persists', async () => {
+test('there is no "keep chats on this device" switch, because there is nowhere else', async () => {
   const dom = installDom();
   try {
     const app = await mountSettings();
 
-    const toggle = () =>
-      [...document.querySelectorAll('[role="switch"]')].find(
-        (node) => (node.getAttribute('aria-label') || '') === 'Keep chats on this device',
-      );
-    assert.ok(toggle(), 'the setting is present');
-    assert.equal(toggle().getAttribute('aria-checked'), 'false', 'cloud-mode default is off');
+    const switches = [...document.querySelectorAll('[role="switch"]')]
+      .map((node) => node.getAttribute('aria-label') || '');
+    assert.equal(switches.some((label) => /keep chats|keeping chats/i.test(label)), false,
+      'a storage switch would imply an alternative that no longer exists');
+    assert.equal(window.localStorage.getItem('nova_chat_local_only'), null, 'and no such preference is written');
 
-    await app.act(async () => {
-      toggle().dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    });
-
-    assert.equal(window.localStorage.getItem('nova_chat_local_only'), '1', 'the choice is stored');
-    assert.equal(toggle().getAttribute('aria-checked'), 'true');
+    // The page still says where settings (and therefore everything else) live.
+    assert.match(app.text(), /Every setting on this page is stored on this device/i);
     await app.unmount();
   } finally {
-    window.localStorage.removeItem('nova_chat_local_only');
     dom.window.close();
   }
 });

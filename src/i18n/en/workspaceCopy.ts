@@ -477,10 +477,7 @@ export const workspaceCopyEn: Copy = {
   wsChatComposerHint: 'Enter to send · Shift+Enter for a new line',
   wsChatErrThinking: 'That thinking level is not valid. Choose Auto or another level.',
   wsChatGuestTitle: 'This device only',
-  wsChatLocalOnlyChipBody: 'Chats stay in this browser and are not saved to your account. Turn this off in Settings to sync them.',
-  wsChatGuestBody:
-    'NOVA chat requires a signed-in account. If you choose device-only storage after signing in, conversations stay in this browser.',
-  wsChatGuestCta: 'Sign in to chat',
+  wsChatGuestBody: 'Opening the store on this device…',
   wsChatGuestChip: 'On this device',
 
   /* -------------------------------------------------- astronomy studio (v5) */
@@ -525,8 +522,6 @@ export const workspaceCopyEn: Copy = {
   wsSettingsMotionBody: 'Turns off non-essential animation. The system preference is honoured automatically.',
   wsSettingsAutoUpdate: 'Automatic updates',
   wsSettingsAutoUpdateBody: 'When a new version of COSMORA goes live, it updates itself within about five minutes. If you have unsaved work open, you will be asked before the reload instead.',
-  wsChatLocalOnly: 'Keep chats on this device',
-  wsChatLocalOnlyBody: 'Conversations stay in this browser: nothing is uploaded anywhere. Turning this off does not delete what is already here.',
   wsSettingsLanguage: 'Language',
   wsSettingsChat: 'Chat defaults',
   wsSettingsProvider: 'Preferred provider',

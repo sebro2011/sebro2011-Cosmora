@@ -165,14 +165,19 @@ grounded Ask NOVA hand-off.
 ## 3b. Chat, with no account at all
 
 `/chat` is not wrapped in `RequireAuth` and there is no account to gate it. Every
-thread lives in `localStorage` (`nova_local_chat_v1`), and the surface says so:
+thread is a pair of rows in the workspace's own device tables, and the surface
+says so:
 
 | State | Storage | What the surface says |
 | --- | --- | --- |
-| Always | localStorage (`nova_local_chat_v1`) | "This device only" |
+| Always | `nova-local-db:conversations` / `nova-local-db:messages` | "This device only" |
 
-- The store is versioned, capped (40 conversations, 800 messages) and validated
-  on read; a corrupt payload is ignored rather than repaired in place.
+- The same repositories the rest of the workspace uses write those rows, so
+  search finds a thread and export carries it. The pre-tables key
+  (`nova_local_chat_v1`) is imported once and removed.
+- The data plane caps the two tables (40 conversations, 800 messages, 20 000
+  characters per message) so a long-running conversation cannot exhaust
+  `localStorage`; the oldest rows go first.
 - A failed device write marks the bubble "not saved" — it never pretends.
 - There is no sign-in, so nothing merges, uploads or syncs. Copy and export are
   the ways to take a thread somewhere else.

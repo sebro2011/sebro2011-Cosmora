@@ -50,7 +50,6 @@ import PwaStatusBanner from '../../ui/PwaStatusBanner';
 import { deviceScienceReply, guideLanguage } from './deviceScience';
 import { ensureLocale } from '../../i18n';
 import { useAuth } from '../../auth/AuthProvider';
-import { knowledgeRepo } from '../../data/repositories';
 import { Link, navigate, readForgeReturnPath, useRoute } from '../../app/router';
 import { useMediaQuery } from '../../app/hooks';
 import { useTheme } from '../../app/theme';
@@ -73,10 +72,9 @@ import {
 } from './offlineGrounding';
 import { useConversations, useThread } from './useChatData';
 import { citedSources, withCitationReferences, withUncitedNasaResults } from './citations';
-import { isChatLocalOnly } from './chatStorage';
 import { isDeviceClient } from '../../data/supabaseClient';
 import { readRecords } from '../modules/records';
-import { cloudChunksToEvidence, mergeEvidence, retrieveDeviceLibrary } from './retrieval';
+import { retrieveDeviceLibrary } from './retrieval';
 import { takePrompt, takeSavedSources, takeThinking } from './pendingPrompt';
 import MessageBody from './MessageBody';
 import ThinkingMenu from './ThinkingMenu';
@@ -210,8 +208,8 @@ export default function ChatSurface() {
   // options carry nothing but the identity that owns the rows.
   const repositoryWrites = useMemo(() => ({ ownerId: userId }), [userId]);
 
-  const conversations = useConversations(client, userId, repositoryWrites, deviceOnly);
-  const thread = useThread(client, userId, conversationId, repositoryWrites, deviceOnly);
+  const conversations = useConversations(client, userId, repositoryWrites);
+  const thread = useThread(client, userId, conversationId, repositoryWrites);
 
   // Two modes share one NOVA assistant: the conversational astronomy chat and
   // the evidence-based investigation workspace. Neither replaces the other.
@@ -240,9 +238,6 @@ export default function ChatSurface() {
   const [showList, setShowList] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  // Read once per mount: the rail says where threads live, and it must not
-  // claim they sync when the reader has asked for device-only.
-  const [localOnly] = useState(isChatLocalOnly);
   const [provider, setProvider] = useState<ChatProvider>(
     (profile?.preferred_provider as ChatProvider | undefined) ?? 'auto',
   );
@@ -339,21 +334,11 @@ export default function ChatSurface() {
   const lastAssistant = [...thread.messages].reverse().find((row) => row.role === 'assistant');
   const currentThinking = thinkingMeta(thinking);
 
+  // Evidence comes from the records this device already holds. There is no
+  // server-side knowledge base to query any more, so this never waits on one.
   const retrieveEvidence = useCallback(async (query: string) => {
-    const device = retrieveDeviceLibrary(query, readRecords(), 3);
-    let cloud: ReturnType<typeof cloudChunksToEvidence> = [];
-    // Cloud knowledge retrieval is owner-scoped by Supabase RLS and is opt-in
-    // through the composer checkbox; device-only chats skip this cloud read.
-    if (!deviceOnly && provider !== 'local' && client && userId && !isChatLocalOnly()) {
-      try {
-        const chunks = await knowledgeRepo(client).retrieve(query, 3);
-        cloud = cloudChunksToEvidence(chunks);
-      } catch {
-        // Search/index/RPC failures must not prevent the user's chat from working.
-      }
-    }
-    return mergeEvidence(device, cloud);
-  }, [client, userId, provider, deviceOnly]);
+    return retrieveDeviceLibrary(query, readRecords(), 3);
+  }, []);
 
   useEffect(
     () => () => {
@@ -769,21 +754,10 @@ export default function ChatSurface() {
             aria-label={t('wsCommandClose')}><X size={16} /></button>}
         </div>
 
-        {authStatus !== 'ready' || localOnly ? (
+        {authStatus !== 'ready' ? (
           <div className="nova-chat-guest">
             <p className="nova-chat-guest__title">{t('wsChatGuestTitle')}</p>
-            <p className="nova-chat-guest__body">
-              {authStatus === 'ready' ? t('wsChatLocalOnlyChipBody') : t('wsChatGuestBody')}
-            </p>
-            {authStatus === 'ready' ? (
-              <Link to="/settings" className="nova-chat-guest__cta">
-                {t('wsSettings')}
-              </Link>
-            ) : (
-              <Link to="/profile" className="nova-chat-guest__cta">
-                {t('wsChatGuestCta')}
-              </Link>
-            )}
+            <p className="nova-chat-guest__body">{t('wsChatGuestBody')}</p>
           </div>
         ) : null}
 

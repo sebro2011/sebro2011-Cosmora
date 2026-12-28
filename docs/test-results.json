@@ -2,9 +2,9 @@
   "generated": "2026-12-28",
   "branch": "arena/16a8d00c-sebro2011-cosmora",
   "suites": 149,
-  "tests": 1595,
+  "tests": 1597,
   "fail": 0,
   "python_tests": 107,
-  "chain_sha256": "d4efe09d5dff45241661ed56199c5a89ba5e82ac964959a287fd82632ad8a108",
-  "source_sha256": "b7b6f54bc4bfa6f22efe7b88bfa140f0767138f0b81fd85bd1daa49c5f2afdb4"
+  "chain_sha256": "f2dbd628f26a9b9c8a802d423b4433346dbd4059a3dd191e526f8300ccdaffe9",
+  "source_sha256": "cfb7231b0f5cbe8a7446ee29f35c3b7d762c60fb676258ddcc2495f416af2f6c"
 }
