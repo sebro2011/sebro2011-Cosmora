@@ -341,7 +341,13 @@ test('QA7-1: opening saved threads does not announce historical replies or error
     });
     await settle(60);
 
-    assert.equal(getSrStatus(), 'NOVA replied.', 'New model reply announces polite model status');
+    // Device-only: every reply comes from the science guide on this device, so
+    // the announcement says so instead of implying a hosted model answered.
+    assert.equal(
+      getSrStatus(),
+      'NOVA replied using the local space knowledge engine.',
+      'New reply announces the device engine',
+    );
     assert.equal(getSrAlert(), '', 'Alert region stays empty on successful model reply');
 
     // 4. Re-rendering without sending must NOT generate duplicate mutations on the live status node
@@ -380,22 +386,20 @@ test('QA7-1: opening saved threads does not announce historical replies or error
     );
     assert.equal(getSrAlert(), '', 'Alert region stays empty on local fallback reply');
 
-    // 6. Sending a new message + receiving a new error
-    nextChatResponse = () => ({
-      ok: false,
-      status: 502,
-      json: async () => ({
-        error: 'Upstream temporarily unavailable',
-        code: 'UPSTREAM_ERROR',
-      }),
-    });
-    await typeInto(composer, 'Trigger simulated upstream failure');
+    // 6. A second device reply announces again and never raises a provider alert.
+    // Device-only means there is no upstream hop to fail: the reply always comes
+    // from the science guide on this device, so the alert region stays quiet.
+    await typeInto(composer, 'And what about Europa?');
     await act(async () => {
       form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     });
     await settle(60);
-    assert.equal(getSrStatus(), '', 'Status region clears when request fails');
-    assert.ok(getSrAlert().length > 0, 'New in-session error is announced in live alert region');
+    assert.equal(
+      getSrStatus(),
+      'NOVA replied using the local space knowledge engine.',
+      'Each device reply re-announces politely',
+    );
+    assert.equal(getSrAlert(), '', 'A device reply raises no alert');
     assert.equal(getVisibleAlerts().length, 0, 'Transcript bubbles do not duplicate role="alert"');
 
     // 7. Switching back to conv-hist-reply resets active session live announcements

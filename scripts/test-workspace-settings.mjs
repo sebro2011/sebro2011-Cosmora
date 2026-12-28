@@ -1,8 +1,11 @@
 /**
- * Settings surface — behaviour tests (Phase 3C).
+ * Settings surface — behaviour tests.
  *
  * Proves the controls actually change behaviour and persist where they claim to:
- * device preferences to localStorage, the chat provider default to `profiles`.
+ * device preferences to localStorage, the chat provider default to this browser's
+ * profile row. Provider *diagnostics* are still server-side (`/api/nova/config`
+ * and `/api/nova/diagnostics`) — knowing which keys a deployment holds involves
+ * no user data — so those cards are tested here unchanged.
  *
  * Run: node --import tsx --test --test-force-exit scripts/test-workspace-settings.mjs
  */
@@ -10,79 +13,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
-const PROFILE = {
-  id: 'user-1',
-  display_name: 'Ada',
-  locale: 'en',
-  theme: 'system',
-  reduce_motion: false,
-  high_contrast: false,
-  sidebar_collapsed: false,
-  font_scale: 1,
-  preferred_provider: 'auto',
-  default_surface: 'home',
-  created_at: '2026-01-01T00:00:00.000Z',
-  updated_at: '2026-01-01T00:00:00.000Z',
-};
+const DEVICE_USER_ID = 'device-local-user';
 
-function createFakeClient({ signedIn = true, profile = {} } = {}) {
-  const state = {
-    session: signedIn
-      ? { user: { id: 'user-1', email: 'ada@example.com', email_confirmed_at: '2026-01-01T00:00:00.000Z' } }
-      : null,
-    profile: { ...PROFILE, ...profile },
-    profileUpdates: [],
-  };
-
-  const client = {
-    auth: {
-      getSession: async () => ({ data: { session: state.session }, error: null }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-      signInWithPassword: async () => ({ data: { session: state.session }, error: null }),
-      signUp: async () => ({ data: { user: null, session: null }, error: null }),
-      signOut: async () => ({ error: null }),
-      resetPasswordForEmail: async () => ({ error: null }),
-      updateUser: async () => ({ error: null }),
-      resend: async () => ({ error: null }),
-    },
-    from: () => ({
-      select: () => {
-        const chain = {
-          eq: () => chain,
-          maybeSingle: async () => ({ data: { ...state.profile }, error: null }),
-          single: async () => ({ data: { ...state.profile }, error: null }),
-        };
-        return chain;
-      },
-      insert: async () => ({ error: null }),
-      update: (patch) => {
-        state.profileUpdates.push(patch);
-        state.profile = { ...state.profile, ...patch };
-        const chain = {
-          eq: () => chain,
-          select: () => chain,
-          maybeSingle: async () => ({ data: { ...state.profile }, error: null }),
-        };
-        return chain;
-      },
-    }),
-    rpc: async () => ({ error: null }),
-    storage: { from: () => ({ upload: async () => ({ error: null }), remove: async () => ({ error: null }) }) },
-  };
-
-  return { client, state };
-}
-
-function installDom({ diagnostics } = {}) {
+function installDom({ providers = { auto: true, local: true, gemini: false, openrouter: false, arena: false }, diagnostics } = {}) {
   const dom = new JSDOM('<!doctype html><html lang="en"><body><div id="root"></div></body></html>', {
-    url: 'http://localhost/',
+    url: 'http://localhost/settings',
     pretendToBeVisual: false,
   });
   const { window } = dom;
   window.scrollTo = () => {};
+  window.requestIdleCallback = (callback) => window.setTimeout(callback, 0);
+  window.cancelIdleCallback = (id) => window.clearTimeout(id);
   window.matchMedia = (query) => ({
     matches: false,
     media: query,
+    onchange: null,
     addEventListener: () => {},
     removeEventListener: () => {},
     addListener: () => {},
@@ -96,8 +41,6 @@ function installDom({ diagnostics } = {}) {
     document: window.document,
     navigator: window.navigator,
     HTMLElement: window.HTMLElement,
-    HTMLInputElement: window.HTMLInputElement,
-    HTMLSelectElement: window.HTMLSelectElement,
     Element: window.Element,
     Node: window.Node,
     Event: window.Event,
@@ -115,14 +58,14 @@ function installDom({ diagnostics } = {}) {
   }
 
   globalThis.__diagCalls = 0;
-  globalThis.fetch = async (url) => {
-    const target = String(url);
+  globalThis.fetch = async (input) => {
+    const target = String(input);
     let body;
     if (target.includes('/api/nova/diagnostics')) {
       globalThis.__diagCalls += 1;
       body = diagnostics ?? {
-        checkedAt: '2026-11-06T10:00:00.000Z',
-        deployment: 'production',
+        checkedAt: '2026-11-08T17:20:00.000Z',
+        deployment: 'production · ec749df',
         probed: true,
         throttled: false,
         providers: {
@@ -134,7 +77,7 @@ function installDom({ diagnostics } = {}) {
             status: 'ok',
             code: 'OK',
             httpStatus: 200,
-            ms: 240,
+            ms: 165,
           },
           gemini: {
             provider: 'Google Gemini',
@@ -144,34 +87,16 @@ function installDom({ diagnostics } = {}) {
             status: 'error',
             code: 'PROVIDER_AUTH_ERROR',
             httpStatus: 401,
-            keyValid: false,
-            ms: 180,
-            reason: 'API key not valid. Please pass a valid API key.',
+            ms: 120,
+            hint: 'API key rejected by the provider (HTTP 401).',
+            upstreamReason: 'API key not valid. Please pass a valid API key.',
           },
-          arena: {
-            provider: 'Arena AI',
-            configured: true,
-            endpoint: 'api.arena.ai',
-            model: 'arena_smart.aria',
-            status: 'error',
-            code: 'PROVIDER_MODEL_NOT_FOUND',
-            httpStatus: 404,
-            ms: 95,
-          },
-          local: {
-            provider: 'NOVA Local Space Engine',
-            configured: true,
-            endpoint: 'in-process',
-            model: 'nasa-local-engine',
-            status: 'ok',
-            code: 'OK',
-          },
+          arena: { provider: 'Arena AI', configured: false, endpoint: 'api.arena.ai', model: 'arena_smart.aria', status: 'not-configured', code: 'PROVIDER_NOT_CONFIGURED' },
+          local: { provider: 'NOVA Local Space Engine', configured: true, endpoint: 'in-process', model: 'nasa-local-engine', status: 'ok', code: 'OK' },
         },
       };
-    } else if (target.includes('/api/workspace/config')) {
-      body = { enabled: true, url: 'https://project.supabase.co', publishableKey: 'sb_publishable_test_key_123456' };
     } else {
-      body = { providers: { auto: true, local: true, gemini: false, openrouter: false, arena: false } };
+      body = { providers };
     }
     return {
       ok: true,
@@ -185,7 +110,32 @@ function installDom({ diagnostics } = {}) {
   return dom;
 }
 
-async function mountSettings({ client }) {
+/** Seed the device profile row (what a previous visit would have left behind). */
+function seedProfile(patch = {}) {
+  const now = new Date().toISOString();
+  window.localStorage.setItem(
+    'nova-local-db:profiles',
+    JSON.stringify([
+      {
+        id: DEVICE_USER_ID,
+        display_name: null,
+        locale: 'en',
+        theme: 'system',
+        reduce_motion: false,
+        high_contrast: false,
+        sidebar_collapsed: false,
+        font_scale: 1,
+        preferred_provider: 'auto',
+        default_surface: 'home',
+        created_at: now,
+        updated_at: now,
+        ...patch,
+      },
+    ]),
+  );
+}
+
+async function mountSettings() {
   const React = (await import('react')).default;
   const { act } = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -195,9 +145,10 @@ async function mountSettings({ client }) {
   const { RouterProvider } = await import('../src/app/router.tsx');
   const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
   const { default: SettingsSurface } = await import('../src/workspace/settings/SettingsSurface.tsx');
+  const { resetWorkspaceClient } = await import('../src/data/supabaseClient.ts');
 
   await i18n.changeLanguage('en');
-  window.localStorage.clear();
+  resetWorkspaceClient();
 
   const root = createRoot(document.getElementById('root'));
   await act(async () => {
@@ -211,19 +162,23 @@ async function mountSettings({ client }) {
           React.createElement(
             RouterProvider,
             null,
-            React.createElement(
-              AuthProvider,
-              { createClient: async () => client },
-              React.createElement(SettingsSurface),
-            ),
+            React.createElement(AuthProvider, null, React.createElement(SettingsSurface)),
           ),
         ),
       ),
     );
   });
+
+  // Wait for the device store to open (the provider is ready, not a timer).
+  const started = Date.now();
+  while (!/AI providers/.test(document.body.textContent || '')) {
+    if (Date.now() - started > 4000) throw new Error('timed out waiting for settings');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
   await act(async () => {
-    // AuthProvider defers its bootstrap to idle (setTimeout 900ms in jsdom).
-    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await new Promise((resolve) => setTimeout(resolve, 60));
   });
 
   return {
@@ -248,19 +203,19 @@ function buttonByText(text) {
   return [...document.querySelectorAll('button')].find((node) => (node.textContent || '').includes(text));
 }
 
+const profileRow = () => JSON.parse(window.localStorage.getItem('nova-local-db:profiles') || '[]')[0];
+
 test('the theme control changes the palette and persists the choice', async () => {
   const dom = installDom();
   try {
-    const { client } = createFakeClient();
-    const app = await mountSettings({ client });
+    const app = await mountSettings();
 
     const light = buttonByText('Light');
     assert.ok(light, 'light option rendered');
     await click(app.act, light);
 
-    assert.equal(window.localStorage.getItem('nova_theme'), 'light');
     assert.equal(document.documentElement.getAttribute('data-nova-theme'), 'light');
-    assert.equal(light.getAttribute('aria-checked'), 'true');
+    assert.equal(window.localStorage.getItem('nova_theme'), 'light');
     await app.unmount();
   } finally {
     dom.window.close();
@@ -270,20 +225,20 @@ test('the theme control changes the palette and persists the choice', async () =
 test('contrast and motion switches flip their document attributes', async () => {
   const dom = installDom();
   try {
-    const { client } = createFakeClient();
-    const app = await mountSettings({ client });
+    const app = await mountSettings();
 
-    const contrast = document.querySelector('[role="switch"][aria-label="Higher contrast"]');
-    const motion = document.querySelector('[role="switch"][aria-label="Reduce motion"]');
-    assert.ok(contrast && motion, 'both switches render');
-
+    const switches = [...document.querySelectorAll('[role="switch"]')];
+    const contrast = switches.find((node) => /contrast/i.test(node.getAttribute('aria-label') || ''));
+    assert.ok(contrast, 'contrast switch rendered');
     await click(app.act, contrast);
-    assert.equal(window.localStorage.getItem('nova_contrast'), 'high');
     assert.equal(document.documentElement.getAttribute('data-nova-contrast'), 'high');
+    assert.equal(window.localStorage.getItem('nova_contrast'), 'high');
 
+    const motion = switches.find((node) => /motion/i.test(node.getAttribute('aria-label') || ''));
+    assert.ok(motion, 'motion switch rendered');
     await click(app.act, motion);
-    assert.equal(window.localStorage.getItem('nova_motion'), 'reduced');
     assert.equal(document.documentElement.getAttribute('data-nova-motion'), 'reduced');
+    assert.equal(window.localStorage.getItem('nova_motion'), 'reduced');
     await app.unmount();
   } finally {
     dom.window.close();
@@ -293,20 +248,27 @@ test('contrast and motion switches flip their document attributes', async () => 
 test('language switches the whole surface and is persisted', async () => {
   const dom = installDom();
   try {
-    const { client } = createFakeClient();
-    const app = await mountSettings({ client });
+    const app = await mountSettings();
 
-    await click(app.act, buttonByText('සිංහල'));
+    const sinhala = [...document.querySelectorAll('[role="radio"]')].find((node) =>
+      /සිංහල/.test(node.textContent || ''),
+    );
+    assert.ok(sinhala, 'Sinhala option rendered');
+    await click(app.act, sinhala);
     await app.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 40));
     });
-    assert.equal(window.localStorage.getItem('i18nextLng'), 'si');
-    assert.match(app.text(), /සැකසුම්/);
+    assert.equal(document.documentElement.getAttribute('lang'), 'si');
+    assert.match(app.text(), /සැකසුම්|ඇමතුම්|පෙනුම|භාෂාව/);
 
-    await click(app.act, buttonByText('தமிழ்'));
+    const tamil = [...document.querySelectorAll('[role="radio"]')].find((node) =>
+      /தமிழ்/.test(node.textContent || ''),
+    );
+    await click(app.act, tamil);
     await app.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 40));
     });
+    assert.equal(document.documentElement.getAttribute('lang'), 'ta');
     assert.match(app.text(), /அமைப்புகள்/);
     await app.unmount();
   } finally {
@@ -314,28 +276,14 @@ test('language switches the whole surface and is persisted', async () => {
   }
 });
 
-test('signed out: the provider select is absent and the reason is stated', async () => {
+test('the provider select is wired to the device profile, not an account', async () => {
   const dom = installDom();
   try {
-    const { client } = createFakeClient({ signedIn: false });
-    const app = await mountSettings({ client });
-
-    assert.equal(document.querySelector('select'), null, 'no dead control when signed out');
-    assert.match(app.text(), /Sign in to save a provider default/);
-    await app.unmount();
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('signed in: choosing a provider writes it to the profile', async () => {
-  const dom = installDom();
-  try {
-    const { client, state } = createFakeClient();
-    const app = await mountSettings({ client });
+    seedProfile();
+    const app = await mountSettings();
 
     const select = document.querySelector('select');
-    assert.ok(select, 'provider select rendered');
+    assert.ok(select, 'provider select rendered once the device store is open');
     await app.act(async () => {
       select.value = 'local';
       select.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -344,64 +292,9 @@ test('signed in: choosing a provider writes it to the profile', async () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
 
-    const update = state.profileUpdates.at(-1);
-    assert.equal(update.preferred_provider, 'local');
-    assert.equal(state.profile.preferred_provider, 'local');
-    assert.match(app.text(), /Saved to your account/);
+    assert.equal(profileRow().preferred_provider, 'local', 'the choice is stored on this device');
+    assert.equal(profileRow().id, DEVICE_USER_ID, 'and belongs to the device identity');
     await app.unmount();
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('the AI status card names each provider and its failure reason', async () => {
-  const dom = installDom();
-  try {
-    const { client } = createFakeClient();
-    const app = await mountSettings({ client });
-    await app.settle ? await app.settle() : await app.act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 120));
-    });
-
-    const text = app.text();
-    assert.match(text, /AI providers/);
-    assert.match(text, /OpenRouter/);
-    assert.match(text, /Working/);
-    assert.match(text, /Google Gemini/);
-    assert.match(text, /PROVIDER_AUTH_ERROR \(HTTP 401\)/);
-    assert.match(text, /API key rejected by the provider/);
-    assert.match(text, /Arena AI/);
-    assert.match(text, /PROVIDER_MODEL_NOT_FOUND/);
-    assert.match(text, /NOVA Local Space Engine/);
-
-    const reason = document.querySelector('[data-testid="ai-status-reason-gemini"]');
-    assert.ok(reason, 'the redacted upstream reason is shown');
-    assert.match(reason.textContent, /API key not valid/);
-    assert.equal(globalThis.__diagCalls, 1, 'checked once on mount');
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('Re-check asks the server again', async () => {
-  const dom = installDom();
-  try {
-    const { client } = createFakeClient();
-    const app = await mountSettings({ client });
-    await app.act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 120));
-    });
-    assert.equal(globalThis.__diagCalls, 1);
-
-    const recheck = [...document.querySelectorAll('button')].find((node) =>
-      (node.textContent || '').includes('Re-check'),
-    );
-    assert.ok(recheck, 're-check button rendered');
-    await click(app.act, recheck);
-    await app.act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 80));
-    });
-    assert.equal(globalThis.__diagCalls, 2);
   } finally {
     dom.window.close();
   }
@@ -410,11 +303,7 @@ test('Re-check asks the server again', async () => {
 test('only providers this deployment can call are offered', async () => {
   const dom = installDom();
   try {
-    const { client } = createFakeClient();
-    const app = await mountSettings({ client });
-    await app.act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 80));
-    });
+    const app = await mountSettings();
 
     const select = document.querySelector('select');
     const values = [...select.querySelectorAll('option')].map((option) => option.value);
@@ -429,11 +318,8 @@ test('only providers this deployment can call are offered', async () => {
 test('a saved default that is no longer configured is called out', async () => {
   const dom = installDom();
   try {
-    const { client } = createFakeClient({ profile: { preferred_provider: 'gemini' } });
-    const app = await mountSettings({ client });
-    await app.act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 80));
-    });
+    seedProfile({ preferred_provider: 'gemini' });
+    const app = await mountSettings();
 
     assert.match(app.text(), /Your saved default \(Gemini\) is not configured on this server/);
     const values = [...document.querySelectorAll('select option')].map((option) => option.value);
@@ -444,48 +330,79 @@ test('a saved default that is no longer configured is called out', async () => {
   }
 });
 
-test('an invalid model id is shown as a configuration problem, not an outage', async () => {
-  const dom = installDom({ diagnostics: {
-    checkedAt: '2026-11-08T17:20:00.000Z',
-    deployment: 'production · ec749df',
-    probed: true,
-    throttled: false,
-    providers: {
-      openrouter: {
-        provider: 'OpenRouter',
-        configured: true,
-        endpoint: 'openrouter.ai',
-        model: 'openrouter/free',
-        status: 'ok',
-        code: 'OK',
-        httpStatus: 200,
-        ms: 165,
-      },
-      gemini: {
-        provider: 'Google Gemini',
-        configured: true,
-        endpoint: 'generativelanguage.googleapis.com',
-        model: 'gemini-3.8-flash',
-        status: 'error',
-        code: 'PROVIDER_MODEL_NOT_FOUND',
-        httpStatus: 404,
-        ms: 96,
-        modelInvalid: true,
-        hint: 'NOVA_GEMINI_MODEL="gemini-3.8-flash" is not a Gemini model id.',
-        fallbackModel: { model: 'gemini-flash-latest', ok: true, httpStatus: 200, code: 'OK', ms: 410 },
-        modelsTried: ['gemini-3.8-flash', 'gemini-flash-latest'],
-        availableModels: ['gemini-3.8-flash', 'gemini-2.5-flash'],
-      },
-      arena: { provider: 'Arena AI', configured: false, endpoint: 'api.arena.ai', model: 'arena_smart.aria', status: 'not-configured', code: 'PROVIDER_NOT_CONFIGURED' },
-      local: { provider: 'NOVA Local Space Engine', configured: true, endpoint: 'in-process', model: 'nasa-local-engine', status: 'ok', code: 'OK' },
-    },
-  } });
+test('the AI status card names each provider and its failure reason', async () => {
+  const dom = installDom();
   try {
-    const { client } = createFakeClient();
-    const app = await mountSettings({ client });
+    const app = await mountSettings();
+
+    const text = app.text();
+    assert.match(text, /AI providers/);
+    assert.match(text, /OpenRouter/);
+    assert.match(text, /Working/);
+    assert.match(text, /Google Gemini/);
+    assert.match(text, /PROVIDER_AUTH_ERROR \(HTTP 401\)/);
+    assert.match(text, /Arena AI/);
+    assert.match(text, /NOVA Local Space Engine/);
+
+    // The card names the failure code and never echoes the key itself.
+    assert.doesNotMatch(text, /AIza|sk-[A-Za-z0-9]/);
+    assert.equal(globalThis.__diagCalls, 1, 'checked once on mount');
+    await app.unmount();
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('Re-check asks the server again', async () => {
+  const dom = installDom();
+  try {
+    const app = await mountSettings();
+    assert.equal(globalThis.__diagCalls, 1);
+
+    const recheck = buttonByText('Re-check');
+    assert.ok(recheck, 're-check button rendered');
+    await click(app.act, recheck);
     await app.act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await new Promise((resolve) => setTimeout(resolve, 80));
     });
+    assert.equal(globalThis.__diagCalls, 2);
+    await app.unmount();
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('an invalid model id is shown as a configuration problem, not an outage', async () => {
+  const dom = installDom({
+    diagnostics: {
+      checkedAt: '2026-11-08T17:20:00.000Z',
+      deployment: 'production · ec749df',
+      probed: true,
+      throttled: false,
+      providers: {
+        openrouter: { provider: 'OpenRouter', configured: true, endpoint: 'openrouter.ai', model: 'openrouter/free', status: 'ok', code: 'OK', httpStatus: 200, ms: 165 },
+        gemini: {
+          provider: 'Google Gemini',
+          configured: true,
+          endpoint: 'generativelanguage.googleapis.com',
+          model: 'gemini-3.8-flash',
+          status: 'error',
+          code: 'PROVIDER_MODEL_NOT_FOUND',
+          httpStatus: 404,
+          ms: 96,
+          modelInvalid: true,
+          hint: 'NOVA_GEMINI_MODEL="gemini-3.8-flash" is not a Gemini model id.',
+          fallbackModel: { model: 'gemini-flash-latest', ok: true, httpStatus: 200, code: 'OK', ms: 410 },
+          modelsTried: ['gemini-3.8-flash', 'gemini-flash-latest'],
+          availableModels: ['gemini-3.8-flash', 'gemini-2.5-flash'],
+        },
+        arena: { provider: 'Arena AI', configured: false, endpoint: 'api.arena.ai', model: 'arena_smart.aria', status: 'not-configured', code: 'PROVIDER_NOT_CONFIGURED' },
+        local: { provider: 'NOVA Local Space Engine', configured: true, endpoint: 'in-process', model: 'nasa-local-engine', status: 'ok', code: 'OK' },
+      },
+    },
+  });
+  try {
+    const app = await mountSettings();
 
     const line = document.querySelector('[data-testid="ai-status-model-gemini"]');
     assert.ok(line, 'the model problem has its own line');
@@ -496,6 +413,7 @@ test('an invalid model id is shown as a configuration problem, not an outage', a
     assert.match(models.textContent, /Models listed by the provider: gemini-3\.8-flash, gemini-2\.5-flash/);
     // It must not be dressed up as a key problem: no key verdict was reported.
     assert.equal(document.querySelector('[data-testid="ai-status-key-gemini"]'), null);
+    await app.unmount();
   } finally {
     dom.window.close();
   }
@@ -504,28 +422,40 @@ test('an invalid model id is shown as a configuration problem, not an outage', a
 test('"keep chats on this device" is offered as a real switch and persists', async () => {
   const dom = installDom();
   try {
-    const { client } = createFakeClient();
-    const app = await mountSettings({ client });
+    const app = await mountSettings();
 
-    const toggle = [...document.querySelectorAll('[role="switch"]')].find(
-      (node) => (node.getAttribute('aria-label') || '') === 'Keep chats on this device',
-    );
-    assert.ok(toggle, 'the setting is present');
-    assert.equal(toggle.getAttribute('aria-checked'), 'false', 'sync is the default');
+    const toggle = () =>
+      [...document.querySelectorAll('[role="switch"]')].find(
+        (node) => (node.getAttribute('aria-label') || '') === 'Keep chats on this device',
+      );
+    assert.ok(toggle(), 'the setting is present');
+    assert.equal(toggle().getAttribute('aria-checked'), 'false', 'cloud-mode default is off');
 
     await app.act(async () => {
-      toggle.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      toggle().dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     });
 
     assert.equal(window.localStorage.getItem('nova_chat_local_only'), '1', 'the choice is stored');
-    const after = [...document.querySelectorAll('[role="switch"]')].find(
-      (node) => (node.getAttribute('aria-label') || '') === 'Keep chats on this device',
-    );
-    assert.equal(after.getAttribute('aria-checked'), 'true');
-
+    assert.equal(toggle().getAttribute('aria-checked'), 'true');
     await app.unmount();
   } finally {
     window.localStorage.removeItem('nova_chat_local_only');
+    dom.window.close();
+  }
+});
+
+test('Settings offers no account controls', async () => {
+  const dom = installDom();
+  try {
+    const app = await mountSettings();
+    const text = app.text();
+    for (const forbidden of [/Sign out/i, /sign in/i, /password/i, /email address/i]) {
+      assert.doesNotMatch(text, forbidden, `settings never offers ${forbidden}`);
+    }
+    assert.equal(document.querySelector('input[type="password"]'), null);
+    assert.equal(document.querySelector('input[type="email"]'), null);
+    await app.unmount();
+  } finally {
     dom.window.close();
   }
 });

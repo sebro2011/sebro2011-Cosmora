@@ -106,7 +106,7 @@ export default function SettingsSurface() {
   // always block an automatic activation regardless of this setting.
   const [autoUpdate, setAutoUpdate] = useState(isAutoUpdateEnabled);
 
-  const signedIn = status === 'signed-in';
+  const ready = status === 'ready';
   const provider = (profile?.preferred_provider as ChatProvider | undefined) ?? 'auto';
 
   // Never offer a provider this deployment cannot call. Local and Auto always
@@ -219,7 +219,7 @@ export default function SettingsSurface() {
         </h2>
         <p className="mt-1 text-[11.5px] leading-relaxed text-ws-text-3">{t('wsSettingsProviderBody')}</p>
 
-        {signedIn ? (
+        {ready ? (
           <>
             <label className="mt-3 flex items-center gap-2 text-[12px] text-ws-text-2">
               <span>{t('wsSettingsProvider')}</span>

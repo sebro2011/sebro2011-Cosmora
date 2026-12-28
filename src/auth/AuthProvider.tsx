@@ -1,15 +1,24 @@
 /**
- * Workspace authentication + sync provider.
+ * The device workspace provider.
  *
- * Responsibilities, deliberately narrow:
- *   * resolve the runtime cloud config and build one Supabase client;
- *   * track the session (persisted, auto-refreshed, PKCE) and the profile row;
- *   * mirror device preferences up to `profiles` (device wins);
- *   * own the sync engine and flush it on sign-in, reconnect, focus and request.
+ * Cosmora has no accounts and no server-side copy of anything. This provider
+ * therefore does exactly four things:
  *
- * It never renders UI and never invents state: when the deployment has no
- * Supabase credentials the status is `unconfigured` and every action returns a
- * typed failure instead of pretending.
+ *   1. opens the one device client (`localSupabaseClient.ts`) on mount;
+ *   2. binds the credential-less device identity and reads its `profiles` row;
+ *   3. mirrors the browser's preferences into that row when they differ;
+ *   4. exposes the actions the workspace still needs — profile edits, local
+ *      history import/removal, export, delete-everything, and importing a
+ *      Supabase export file (`scripts/export-cloud-workspace.mjs`).
+ *
+ * It never renders UI and never pretends: there is nothing to sign into, so
+ * there is no signed-out state and no network probe.
+ *
+ * History: this used to probe `/api/workspace/config`, build a Supabase client,
+ * track a PKCE session, run a sync engine over an account-scoped outbox and
+ * expose sign-in / sign-up / password recovery. All of it was removed when cloud
+ * storage was removed; `scripts/migrate-cloud-to-device.mjs` documents how the
+ * rows of an old project are copied across once.
  */
 import {
   createContext,
@@ -22,19 +31,10 @@ import {
   type ReactNode,
 } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
-import {
-  isUnconfiguredDeployment,
-  loadCloudConfig,
-  resetCloudConfigCache,
-  type CloudConfig,
-  type CloudConfigReason,
-} from '../data/config';
-import { getCloudClient, getDeviceClient, isDeviceClient } from '../data/supabaseClient';
-import { OUTBOX_CHANGED_EVENT, OUTBOX_KEY, Outbox, defaultStorage, type StorageLike } from '../data/outbox';
-import { SyncEngine } from '../data/sync';
+import { getDeviceClient } from '../data/supabaseClient';
+import { defaultStorage, type StorageLike } from '../data/deviceStorage';
 import {
   conversationRepo,
-  createSupabaseTransport,
   deleteMyWorkspaceData,
   exportWorkspace,
   messageRepo,
@@ -44,16 +44,6 @@ import {
 } from '../data/repositories';
 import { preferenceDiff, readDevicePreferences } from '../data/preferences';
 import {
-  authRedirectUrl,
-  resendConfirmation,
-  sendPasswordReset,
-  signIn as signInRequest,
-  signOut as signOutRequest,
-  signUp as signUpRequest,
-  updatePassword as updatePasswordRequest,
-  type AuthErrorCode,
-} from '../data/authApi';
-import {
   createBrowserDeps,
   importLegacyThread,
   localThreadCount,
@@ -61,111 +51,70 @@ import {
   type LegacyImportResult,
   type MigrationMarker,
 } from '../data/legacyImport';
+import { applyCloudExport, type CloudImportSummary } from '../data/cloudExport';
 import type { ProfileRow } from '../data/types';
-import { idleWindow } from '../lib/idleWindow';
 
-export type AuthStatus = 'loading' | 'unconfigured' | 'signed-out' | 'signed-in';
+export type AuthStatus = 'loading' | 'ready';
 
-/**
- * Which data plane this page is using. `cloud` means Supabase Auth + PostgREST;
- * `device` means this browser only, with a credential-less device identity.
- * It is a state, not a prop, because the deployment decides it at runtime.
- */
-export type AuthMode = 'cloud' | 'device';
+export type AuthErrorCode = 'session-missing' | 'invalid-export' | 'unknown';
 
 export interface AuthUser {
   id: string;
+  /** Device identities have no address; the field stays for surfaces that show one. */
   email: string | null;
   emailConfirmed: boolean;
-}
-
-export interface SyncState {
-  status: 'idle' | 'syncing' | 'offline' | 'error';
-  pending: number;
-  conflicts: number;
-  lastSyncedAt: string | null;
 }
 
 export type ActionResult<T = undefined> = { ok: true; value?: T } | { ok: false; code: AuthErrorCode };
 
 export interface AuthContextValue {
-  /** True in device mode (`mode === 'device'`). Kept for existing call sites. */
-  deviceOnly?: boolean;
-  mode: AuthMode;
+  /** Always true: every build is a device build now. Kept for existing surfaces. */
+  deviceOnly: true;
   status: AuthStatus;
-  /** The live client, or null when the cloud is unconfigured/signed out. */
+  /** The device client, or null for the first frame before it is opened. */
   client: SupabaseClient | null;
-  /** Account-scoped queue used by repository writes and the sync engine. */
-  outbox: Outbox;
-  config: CloudConfig | null;
-  reason: CloudConfigReason | null;
   user: AuthUser | null;
   profile: ProfileRow | null;
-  sync: SyncState;
   localThreadMessages: number;
   migration: MigrationMarker | null;
-  /**
-   * Enter device mode on purpose (first visit with no cloud, or after signing
-   * out of device mode). Never happens implicitly from reading auth state.
-   */
-  enterDeviceMode(): Promise<ActionResult>;
-  signIn(email: string, password: string): Promise<ActionResult>;
-  signUp(email: string, password: string): Promise<ActionResult<{ needsConfirmation: boolean }>>;
-  signOut(): Promise<ActionResult>;
-  resetPassword(email: string): Promise<ActionResult>;
-  changePassword(password: string): Promise<ActionResult>;
-  resendVerification(email: string): Promise<ActionResult>;
   updateProfile(patch: Partial<ProfileRow>): Promise<ActionResult>;
   refreshProfile(): Promise<void>;
-  /** Re-probe `/api/workspace/config` after a network blip (never cached forever). */
-  retryConnection(): Promise<void>;
-  syncNow(): Promise<void>;
   importLocalThread(): Promise<LegacyImportResult | { status: 'unavailable' }>;
   removeLocalThread(): void;
   exportData(): Promise<ActionResult<WorkspaceExport>>;
   deleteAllData(): Promise<ActionResult>;
+  /** Copy a `cosmora-cloud-export` file into this device's tables. */
+  importCloudExport(payload: unknown): Promise<ActionResult<CloudImportSummary>>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export interface AuthProviderProps {
-  /**
-   * Force device mode without probing the cloud endpoint. Used by previews and
-   * tests; the app itself lets the deployment decide.
-   */
-  deviceOnly?: boolean;
   children: ReactNode;
-  /** Test seam: replace the real client factory. */
-  createClient?: () => Promise<SupabaseClient | null>;
-  /** Test seam: replace storage (outbox, migration marker, preferences). */
+  /** Test seam: replace storage (migration marker, preferences, legacy thread). */
   storage?: StorageLike;
+  /**
+   * Test seam: the client to open instead of the module's device client.
+   *
+   * Tests pass a device adapter pointed at an in-memory store (or one whose
+   * `rpc` throws) to exercise failure paths. There is no cloud client to inject:
+   * the type is the Supabase-compatible surface the device adapter implements.
+   */
+  client?: SupabaseClient;
 }
 
-const EMPTY_SYNC: SyncState = { status: 'idle', pending: 0, conflicts: 0, lastSyncedAt: null };
-
-function safeStorage(): StorageLike {
-  return defaultStorage();
-}
-
-export function AuthProvider({ children, createClient, storage, deviceOnly = false }: AuthProviderProps) {
-  const store = useMemo(() => storage ?? safeStorage(), [storage]);
-  const outbox = useMemo(() => new Outbox(store), [store]);
+export function AuthProvider({ children, storage, client: injectedClient }: AuthProviderProps) {
+  const store = useMemo(() => storage ?? defaultStorage(), [storage]);
 
   const [status, setStatus] = useState<AuthStatus>('loading');
-  const [mode, setMode] = useState<AuthMode>(deviceOnly ? 'device' : 'cloud');
-  const [config, setConfig] = useState<CloudConfig | null>(null);
   const [client, setClient] = useState<SupabaseClient | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<ProfileRow | null>(null);
-  const [sync, setSync] = useState<SyncState>(EMPTY_SYNC);
   const [localThreadMessages, setLocalThreadMessages] = useState(0);
   const [migration, setMigration] = useState<MigrationMarker | null>(null);
 
-  const engineRef = useRef<SyncEngine | null>(null);
-  const flushRef = useRef<() => Promise<void>>(async () => {});
   const mountedRef = useRef(true);
   const profileRef = useRef<ProfileRow | null>(null);
-
   profileRef.current = profile;
 
   const readMarker = useCallback((): MigrationMarker | null => {
@@ -179,42 +128,54 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
     }
   }, [store]);
 
-  /* ------------------------------------------------------------- session */
+  /* ------------------------------------------------------------- bootstrap */
 
-  const applySession = useCallback(
-    async (activeClient: SupabaseClient, session: Session | null) => {
+  useEffect(() => {
+    mountedRef.current = true;
+
+    const start = async () => {
+      const deviceClient = injectedClient ?? (await getDeviceClient());
       if (!mountedRef.current) return;
-      if (!session?.user) {
-        setUser(null);
-        setProfile(null);
-        setStatus('signed-out');
-        return;
+      setClient(deviceClient);
+
+      const authAdapter = deviceClient.auth as typeof deviceClient.auth & {
+        deviceModeState?: () => 'active' | 'signed-out' | 'unset';
+        enterDeviceMode?: () => Promise<unknown>;
+      };
+      // There is nothing to choose between any more: the device identity is the
+      // workspace. `enterDeviceMode` is idempotent.
+      if (authAdapter.enterDeviceMode) await authAdapter.enterDeviceMode();
+
+      let session: Session | null = null;
+      try {
+        const { data } = await deviceClient.auth.getSession();
+        session = (data.session as Session | null) ?? null;
+      } catch {
+        session = null;
       }
+      if (!mountedRef.current) return;
 
       const nextUser: AuthUser = {
-        id: session.user.id,
-        email: session.user.email ?? null,
-        emailConfirmed: Boolean(session.user.email_confirmed_at ?? session.user.confirmed_at),
+        id: session?.user.id ?? '',
+        email: null,
+        emailConfirmed: false,
       };
+      if (!nextUser.id) {
+        // The adapter failed to mint an identity: surface it instead of showing
+        // an empty workspace that silently drops every write.
+        setStatus('loading');
+        return;
+      }
       setUser(nextUser);
-      setStatus('signed-in');
 
-      const repo = profileRepo(activeClient, {
-        outbox,
-        ownerId: nextUser.id,
-        onQueued: () => flushRef.current(),
-      });
+      const repo = profileRepo(deviceClient, { ownerId: nextUser.id });
       try {
         let row = await repo.get(nextUser.id);
-        if (!row) {
-          // The DB trigger normally creates this row. Keep the repair idempotent
-          // and queue it if the account is temporarily offline.
-          row = await repo.create(nextUser.id);
-        }
+        if (!row) row = await repo.create(nextUser.id);
         if (!mountedRef.current) return;
         setProfile(row);
 
-        // Device preferences win, but they should survive onto other devices.
+        // Browser preferences win over a stale row (they are the live state).
         const diff = preferenceDiff(readDevicePreferences(store), row);
         if (Object.keys(diff).length > 0) {
           const updated = await repo.update(nextUser.id, diff, row.updated_at);
@@ -223,225 +184,21 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
           }
         }
       } catch {
-        // A profile read failure must not lock the user out of the workspace.
+        // A profile read failure must not lock the workspace; surfaces fall back.
         if (mountedRef.current) setProfile(null);
       }
-    },
-    [outbox, store],
-  );
-
-  // Bumped by `retryConnection()` so a failed probe is never cached for the session.
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    const factory = createClient ?? getCloudClient;
-
-    /**
-     * Chooses the data plane once per mount.
-     *
-     *  - the `deviceOnly` prop, or a server that answered "no cloud here"
-     *    (`isUnconfiguredDeployment`), means device mode;
-     *  - an injected client (tests) or a configured deployment means cloud mode;
-     *  - a probe *failure* is not device mode: it is a retryable cloud outage,
-     *    so it keeps the sign-in panel with an explicit reason (see config.ts).
-     *    Only an explicit answer from the server can move a reader's data onto
-     *    the device.
-     */
-    const bootstrap = async () => {
-      const forcedDevice = Boolean(deviceOnly);
-      // The probe always runs (unless device mode is forced) so an unreachable
-      // or misconfigured endpoint keeps its own reason instead of being reported
-      // as "not configured".
-      const cloudConfig = forcedDevice ? null : await loadCloudConfig();
-      if (!mountedRef.current) return;
-      setConfig(cloudConfig);
-
-      // An injected client (tests) means "this deployment is configured".
-      const useDevice = forcedDevice || (!createClient && isUnconfiguredDeployment(cloudConfig));
-
-      if (useDevice) {
-        setMode('device');
-        const deviceClient = await getDeviceClient();
-        if (!mountedRef.current) return;
-        setClient(deviceClient);
-
-        const authAdapter = deviceClient.auth as typeof deviceClient.auth & {
-          deviceModeState?: () => 'active' | 'signed-out' | 'unset';
-          enterDeviceMode?: () => Promise<unknown>;
-        };
-        const state = authAdapter.deviceModeState?.() ?? 'unset';
-        if (state === 'signed-out') {
-          // A previous session signed out on purpose. Do not re-enter silently.
-          await applySession(deviceClient, null);
-          return;
-        }
-        if (state === 'unset' && authAdapter.enterDeviceMode) await authAdapter.enterDeviceMode();
-        try {
-          const { data } = await deviceClient.auth.getSession();
-          await applySession(deviceClient, (data.session as Session | null) ?? null);
-        } catch {
-          await applySession(deviceClient, null);
-        }
-        return;
-      }
-
-      setMode('cloud');
-      const activeClient = await factory();
-      if (!mountedRef.current) return;
-      setClient(activeClient);
-
-      if (!activeClient) {
-        setStatus('unconfigured');
-        return;
-      }
-
-      try {
-        const { data } = await activeClient.auth.getSession();
-        await applySession(activeClient, data.session ?? null);
-      } catch {
-        await applySession(activeClient, null);
-      }
+      if (mountedRef.current) setStatus('ready');
     };
 
-    // Defer Supabase config fetch to idle so it never contends with the
-    // hero/API first paint on "/". Home/Explore visitors who never open
-    // workspace/chat pay zero network cost until idle or until they navigate
-    // to an auth-gated route.
-    const schedule = (cb: () => void) => {
-      const ric = idleWindow().requestIdleCallback as undefined | ((cb: () => void, opts?: { timeout: number }) => number);
-      if (ric) return ric(cb, { timeout: 2500 });
-      return window.setTimeout(cb, 900) as unknown as number;
-    };
-    const cancel = (id: number) => {
-      const cic = idleWindow().cancelIdleCallback as undefined | ((id: number) => void);
-      if (cic) return cic(id);
-      clearTimeout(id);
-    };
-    const id = deviceOnly ? null : schedule(() => void bootstrap());
-    if (deviceOnly) void bootstrap();
+    void start();
 
     return () => {
       mountedRef.current = false;
-      if (id !== null) cancel(id as number);
     };
-  }, [applySession, createClient, attempt, deviceOnly]);
+  }, [injectedClient, store]);
 
-  const retryConnection = useCallback(async () => {
-    setStatus('loading');
-    setConfig(null);
-    resetCloudConfigCache();
-    setAttempt((value) => value + 1);
-  }, []);
-
-  // Subscribe separately so the listener survives the async bootstrap above.
-  useEffect(() => {
-    if (!client) return undefined;
-    const { data } = client.auth.onAuthStateChange((_event, session) => {
-      void applySession(client, session);
-    });
-    return () => data.subscription.unsubscribe();
-  }, [applySession, client]);
-
-  /* ---------------------------------------------------------------- sync */
-
-  const refreshPending = useCallback(() => {
-    const pending = user?.id
-      ? outbox.pending(user.id)
-      : { upserts: 0, updates: 0, deletes: 0, dead: 0 };
-    setSync((current) => ({
-      ...current,
-      pending: pending.upserts + pending.updates + pending.deletes + pending.dead,
-    }));
-  }, [outbox, user?.id]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const onOutboxChanged = () => refreshPending();
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === OUTBOX_KEY) refreshPending();
-    };
-    window.addEventListener(OUTBOX_CHANGED_EVENT, onOutboxChanged);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener(OUTBOX_CHANGED_EVENT, onOutboxChanged);
-      window.removeEventListener('storage', onStorage);
-    };
-  }, [refreshPending]);
-
-  const flush = useCallback(async () => {
-    const engine = engineRef.current;
-    if (!engine) {
-      refreshPending();
-      return;
-    }
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setSync((current) => ({ ...current, status: 'offline', pending: user?.id ? outbox.size(user.id) : 0 }));
-      return;
-    }
-
-    setSync((current) => ({ ...current, status: 'syncing' }));
-    const summary = await engine.flush();
-    if (!mountedRef.current) return;
-    setSync((current) => ({
-      status:
-        summary.status === 'offline' ? 'offline' : summary.status === 'partial' ? 'error' : 'idle',
-      pending: summary.remaining,
-      conflicts: current.conflicts + summary.conflicts,
-      lastSyncedAt:
-        summary.pushed > 0 ? new Date().toISOString() : current.lastSyncedAt,
-    }));
-  }, [outbox, refreshPending, user?.id]);
-  flushRef.current = flush;
-
-  useEffect(() => {
-    if (!client || !user) {
-      engineRef.current = null;
-      refreshPending();
-      return;
-    }
-
-    engineRef.current = new SyncEngine({
-      outbox,
-      userId: user.id,
-      transport: createSupabaseTransport(client),
-      onEvent: () => {
-        /* events are summarised in SyncState; individual entries stay internal */
-      },
-    });
-
-    void flush();
-    return () => {
-      engineRef.current = null;
-    };
-  }, [client, flush, outbox, refreshPending, user]);
-
-  // Reconnect / focus / tab visibility are the three moments a device can catch up.
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-
-    const onOnline = () => void flush();
-    const onOffline = () =>
-      setSync((current) => ({ ...current, status: 'offline', pending: user?.id ? outbox.size(user.id) : 0 }));
-    const onFocus = () => void flush();
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') void flush();
-    };
-
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [flush, outbox, user?.id]);
-
-  // Local thread + migration marker are read after hydration so SSR/first paint
-  // never touches storage.
+  // Local thread + migration marker are read after mount so first paint never
+  // touches storage.
   useEffect(() => {
     setLocalThreadMessages(localThreadCount(store));
     setMigration(readMarker());
@@ -449,121 +206,12 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
 
   /* ------------------------------------------------------------- actions */
 
-  const requireClient = useCallback((): SupabaseClient | null => client, [client]);
-
-  const enterDeviceMode = useCallback(async (): Promise<ActionResult> => {
-    try {
-      const activeClient = client ?? (await getDeviceClient());
-      const authAdapter = activeClient.auth as typeof activeClient.auth & {
-        enterDeviceMode?: () => Promise<{ data?: { session?: Session | null }; error?: unknown }>;
-      };
-      if (!authAdapter.enterDeviceMode) return { ok: false, code: 'unknown' };
-      const result = await authAdapter.enterDeviceMode();
-      if (result?.error) return { ok: false, code: 'unknown' };
-      setClient(activeClient);
-      setMode('device');
-      setStatus('loading');
-      await applySession(activeClient, (result?.data?.session as Session | null) ?? null);
-      return { ok: true };
-    } catch {
-      return { ok: false, code: 'unknown' };
-    }
-  }, [applySession, client]);
-
-  const signIn = useCallback(
-    async (email: string, password: string): Promise<ActionResult> => {
-      const activeClient = requireClient();
-      if (!activeClient) return { ok: false, code: 'unknown' };
-      const result = await signInRequest(activeClient, { email, password });
-      return result.ok ? { ok: true } : { ok: false, code: result.code };
-    },
-    [requireClient],
-  );
-
-  const signUp = useCallback(
-    async (email: string, password: string): Promise<ActionResult<{ needsConfirmation: boolean }>> => {
-      const activeClient = requireClient();
-      if (!activeClient) return { ok: false, code: 'unknown' };
-      const locale = (document?.documentElement?.lang || 'en').slice(0, 2) as 'en' | 'si' | 'ta';
-      const result = await signUpRequest(activeClient, {
-        email,
-        password,
-        locale,
-        redirectTo: authRedirectUrl('/profile'),
-      });
-      return result.ok
-        ? { ok: true, value: { needsConfirmation: result.value.needsConfirmation } }
-        : { ok: false, code: result.code };
-    },
-    [requireClient],
-  );
-
-  const signOut = useCallback(async (): Promise<ActionResult> => {
-    const activeClient = requireClient();
-    if (!activeClient) return { ok: false, code: 'unknown' };
-    const result = await signOutRequest(activeClient);
-    if (!result.ok) return { ok: false, code: result.code };
-    setUser(null);
-    setProfile(null);
-    setStatus('signed-out');
-    setSync(EMPTY_SYNC);
-    // Pending writes stay queued: they belong to the account and will flush on
-    // the next sign-in on this device.
-    return { ok: true };
-  }, [requireClient]);
-
-  const resetPassword = useCallback(
-    async (email: string): Promise<ActionResult> => {
-      const activeClient = requireClient();
-      if (!activeClient) return { ok: false, code: 'unknown' };
-      const result = await sendPasswordReset(activeClient, email, authRedirectUrl('/profile'));
-      return result.ok ? { ok: true } : { ok: false, code: result.code };
-    },
-    [requireClient],
-  );
-
-  const changePassword = useCallback(
-    async (password: string): Promise<ActionResult> => {
-      const activeClient = requireClient();
-      if (!activeClient) return { ok: false, code: 'unknown' };
-      const result = await updatePasswordRequest(activeClient, password);
-      return result.ok ? { ok: true } : { ok: false, code: result.code };
-    },
-    [requireClient],
-  );
-
-  const resendVerification = useCallback(
-    async (email: string): Promise<ActionResult> => {
-      const activeClient = requireClient();
-      if (!activeClient) return { ok: false, code: 'unknown' };
-      const result = await resendConfirmation(activeClient, email, authRedirectUrl('/profile'));
-      return result.ok ? { ok: true } : { ok: false, code: result.code };
-    },
-    [requireClient],
-  );
-
-  const refreshProfile = useCallback(async () => {
-    const activeClient = requireClient();
-    if (!activeClient || !user) return;
-    try {
-      const row = await profileRepo(activeClient).get(user.id);
-      if (mountedRef.current) setProfile(row);
-    } catch {
-      /* keep the previous profile; the UI shows the last known values */
-    }
-  }, [requireClient, user]);
-
   const updateProfile = useCallback(
     async (patch: Partial<ProfileRow>): Promise<ActionResult> => {
-      const activeClient = requireClient();
-      if (!activeClient || !user) return { ok: false, code: 'session-missing' };
+      if (!client || !user) return { ok: false, code: 'session-missing' };
       try {
         const currentProfile = profileRef.current;
-        const repo = profileRepo(activeClient, {
-          outbox,
-          ownerId: user.id,
-          onQueued: flush,
-        });
+        const repo = profileRepo(client, { ownerId: user.id });
         const updated = await repo.update(user.id, patch, currentProfile?.updated_at);
         if (mountedRef.current) {
           setProfile(
@@ -576,22 +224,28 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
         return { ok: true };
       } catch (error) {
         const mapped = toRepositoryError(error);
-        return {
-          ok: false,
-          code: mapped.code === 'unauthorised' ? 'session-missing' : 'unknown',
-        };
+        return { ok: false, code: mapped.code === 'unauthorised' ? 'session-missing' : 'unknown' };
       }
     },
-    [flush, outbox, requireClient, user],
+    [client, user],
   );
 
-  const importLocalThread = useCallback(async (): Promise<LegacyImportResult | { status: 'unavailable' }> => {
-    const activeClient = requireClient();
-    if (!activeClient || !user) return { status: 'unavailable' };
+  const refreshProfile = useCallback(async () => {
+    if (!client || !user) return;
+    try {
+      const row = await profileRepo(client).get(user.id);
+      if (mountedRef.current) setProfile(row);
+    } catch {
+      /* keep the previous profile; the UI shows the last known values */
+    }
+  }, [client, user]);
 
-    const repositoryWrites = { outbox, ownerId: user.id, onQueued: flush };
-    const conversations = conversationRepo(activeClient, repositoryWrites);
-    const messages = messageRepo(activeClient, repositoryWrites);
+  const importLocalThread = useCallback(async (): Promise<LegacyImportResult | { status: 'unavailable' }> => {
+    if (!client || !user) return { status: 'unavailable' };
+
+    const repositoryWrites = { ownerId: user.id };
+    const conversations = conversationRepo(client, repositoryWrites);
+    const messages = messageRepo(client, repositoryWrites);
 
     const deps = createBrowserDeps({
       storage: store,
@@ -601,7 +255,7 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
           if (existing.title !== title) await conversations.update(id, { title }, existing.updated_at);
           return;
         }
-        // Insert with the client-generated id so queued/replayed imports are idempotent.
+        // Insert with the client-generated id so a repeated import is idempotent.
         await conversations.create(user.id, { id, title, lastMessageAt });
       },
       async insertMessages(conversationId, list) {
@@ -623,9 +277,8 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
     const result = await importLegacyThread(deps);
     setMigration(readMarker());
     setLocalThreadMessages(localThreadCount(store));
-    void flush();
     return result;
-  }, [flush, outbox, readMarker, requireClient, store, user]);
+  }, [client, readMarker, store, user]);
 
   const removeLocalThread = useCallback(() => {
     try {
@@ -637,89 +290,70 @@ export function AuthProvider({ children, createClient, storage, deviceOnly = fal
   }, [store]);
 
   const exportData = useCallback(async (): Promise<ActionResult<WorkspaceExport>> => {
-    const activeClient = requireClient();
-    if (!activeClient || !user) return { ok: false, code: 'session-missing' };
+    if (!client || !user) return { ok: false, code: 'session-missing' };
     try {
-      return { ok: true, value: await exportWorkspace(activeClient, user.id) };
+      return { ok: true, value: await exportWorkspace(client, user.id) };
     } catch {
       return { ok: false, code: 'unknown' };
     }
-  }, [requireClient, user]);
+  }, [client, user]);
 
   const deleteAllData = useCallback(async (): Promise<ActionResult> => {
-    const activeClient = requireClient();
-    if (!activeClient || !user) return { ok: false, code: 'session-missing' };
+    if (!client || !user) return { ok: false, code: 'session-missing' };
     try {
-      await deleteMyWorkspaceData(activeClient);
-      const queueCleared = outbox.clear(user.id);
-      setSync((current) => ({ ...current, pending: outbox.size(user.id) }));
-      return queueCleared ? { ok: true } : { ok: false, code: 'unknown' };
+      await deleteMyWorkspaceData(client);
+      return { ok: true };
     } catch {
       return { ok: false, code: 'unknown' };
     }
-  }, [outbox, requireClient, user]);
+  }, [client, user]);
 
-  const syncNow = useCallback(async () => {
-    await flush();
-  }, [flush]);
+  const importCloudExport = useCallback(
+    async (payload: unknown): Promise<ActionResult<CloudImportSummary>> => {
+      if (!client || !user) return { ok: false, code: 'session-missing' };
+      try {
+        const summary = await applyCloudExport(client, user.id, payload);
+        await refreshProfile();
+        return { ok: true, value: summary };
+      } catch (error) {
+        const { code } = error as { code?: string };
+        return { ok: false, code: code === 'invalid-export' ? 'invalid-export' : 'unknown' };
+      }
+    },
+    [client, refreshProfile, user],
+  );
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      deviceOnly: deviceOnly || mode === 'device',
-      mode,
+      deviceOnly: true,
       status,
       client,
-      outbox,
-      config,
-      reason: config && !config.enabled ? config.reason : null,
       user,
       profile,
-      sync,
       localThreadMessages,
       migration,
-      enterDeviceMode,
-      signIn,
-      signUp,
-      signOut,
-      resetPassword,
-      changePassword,
-      resendVerification,
       updateProfile,
       refreshProfile,
-      retryConnection,
-      syncNow,
       importLocalThread,
       removeLocalThread,
       exportData,
       deleteAllData,
+      importCloudExport,
     }),
     [
-      deviceOnly,
-      mode,
       status,
       client,
-      outbox,
-      config,
       user,
       profile,
-      sync,
       localThreadMessages,
       migration,
-      enterDeviceMode,
-      signIn,
-      signUp,
-      signOut,
-      resetPassword,
-      changePassword,
-      resendVerification,
       updateProfile,
       refreshProfile,
-      retryConnection,
-      syncNow,
       importLocalThread,
       removeLocalThread,
       exportData,
       deleteAllData,
+      importCloudExport,
     ],
   );
 

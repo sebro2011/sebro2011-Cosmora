@@ -253,9 +253,9 @@ export default function App() {
     </AppShell>
   );
 
-  // COSMORA/Explore stays public; every route in the NOVA workspace shell
-  // requires an account. Gate the shell itself so signed-out visitors cannot
-  // enter modules, navigate around the auth panel, or see workspace chrome.
+  // COSMORA/Explore stays public; the NOVA workspace shell waits for this
+  // browser's store to open. There is no account to hold the door: the gate is
+  // a loading card, not a form.
   return (
     <ErrorBoundary
       name={`WorkspaceAccess:${route.name}`}
@@ -263,12 +263,7 @@ export default function App() {
       maxRetries={2}
       fallbackRender={(context) => <SurfaceErrorFallback context={context} tone="workspace" />}
     >
-      <RequireAuth
-        title={t(titleKey ?? 'wsNotFoundTitle')}
-        notice={t('wsWorkspaceAccountRequired')}
-      >
-        {workspace}
-      </RequireAuth>
+      <RequireAuth title={t(titleKey ?? 'wsNotFoundTitle')}>{workspace}</RequireAuth>
     </ErrorBoundary>
   );
 }

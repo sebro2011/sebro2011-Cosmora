@@ -34,7 +34,6 @@ export const API_ROUTES = [
     expect: [401, 403],
     why: 'paid probe: operator credential required, never anonymous',
   },
-  { method: 'GET', path: '/api/workspace/config', expect: [200], why: 'publishable Supabase config or a reason' },
   { method: 'GET', path: '/api/community/config', expect: [200], why: 'community feature switch' },
   { method: 'GET', path: '/api/news/sources', expect: [200], why: 'which news providers have keys (booleans only)' },
   { method: 'GET', path: '/api/news?limit=1', expect: [200, 502, 504], why: 'aggregated space news' },

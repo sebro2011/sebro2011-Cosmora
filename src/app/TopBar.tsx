@@ -12,7 +12,7 @@ import { useTheme, type ThemePreference } from './theme';
 import LanguageMenu from './LanguageMenu';
 import AccountMenu from '../auth/AccountMenu';
 import AmbientSoundscapeControl from '../components/AmbientSoundscapeControl';
-import SyncBadge from '../auth/SyncBadge';
+import DeviceBadge from '../auth/DeviceBadge';
 
 interface TopBarProps {
   title: string;
@@ -118,7 +118,7 @@ export default function TopBar({
         )}
       </button>
 
-      {isMobile ? null : <SyncBadge />}
+      {isMobile ? null : <DeviceBadge />}
       <AccountMenu compact={isMobile} />
       <AmbientSoundscapeControl lang={i18n.language === 'si' ? 'si' : i18n.language === 'ta' ? 'ta' : 'en'} />
       <ThemeButton />

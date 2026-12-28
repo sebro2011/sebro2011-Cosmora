@@ -6,7 +6,7 @@
  * prompt suggestions, four quick actions, the live "Sky now" feeds (APOD, next
  * close approach, ISS), the astronomy studio, then the live/system cards.
  *
- * Everything on this page is still truthful: the provider and cloud cards read
+ * Everything on this page is still truthful: the provider and device cards read
  * live state, the quick actions point at routes that exist, and the composer
  * only claims to send text — the deployment has no upload or speech endpoint, so
  * no attachment or microphone button is drawn.
@@ -36,7 +36,7 @@ import ThemeOptions from '../../app/ThemeOptions';
 import { NovaMark } from '../../app/Brand';
 import { useProviderConfig } from '../useProviderConfig';
 import { useOptionalAuth } from '../../auth/AuthProvider';
-import SyncBadge from '../../auth/SyncBadge';
+import DeviceBadge from '../../auth/DeviceBadge';
 import NovaAmbientVideo from './NovaAmbientVideo';
 import { queuePrompt, queueThinking } from '../chat/pendingPrompt';
 import ThinkingMenu from '../chat/ThinkingMenu';
@@ -61,43 +61,36 @@ function greetingKey(hour: number): string {
 /** Prompt suggestions. Plain text, so they can be edited before sending. */
 const SUGGESTIONS = ['wsHomeSuggestion1', 'wsHomeSuggestion2', 'wsHomeSuggestion3', 'wsHomeSuggestion4'];
 
-/** Cloud status: unconfigured, signed out, or signed in with live sync state. */
-function CloudCard() {
+/**
+ * Where the workspace lives.
+ *
+ * There is one answer now: this browser. The card used to report a cloud
+ * deployment's configuration and sync state; both were removed with cloud
+ * storage, so it points at the profile screen where the data can be exported,
+ * imported from an old cloud project, or deleted.
+ */
+function DeviceCard() {
   const { t } = useTranslation();
-  const auth = useOptionalAuth();
-  if (auth?.deviceOnly) return <section className="nova-card p-4">
-    <h2 className="text-[12.5px] font-medium text-ws-text">{t('wsChatGuestChip')}</h2>
-    <p className="mt-1.5 text-[11.5px] text-ws-text-3">{t('orb_skyHint')}</p>
-  </section>;
-  const unconfigured = !auth || auth.status === 'unconfigured';
-  const signedIn = auth?.status === 'signed-in';
-
   return (
-    <div className="nova-card p-4" aria-labelledby="nova-cloud-heading">
+    <section className="nova-card p-4" aria-labelledby="nova-device-heading">
       <div className="flex items-center justify-between gap-3">
-        <p id="nova-cloud-heading" className="text-[12.5px] font-medium text-ws-text">
-          {t('wsHomeCloudTitle')}
-        </p>
-        {signedIn ? <SyncBadge compact /> : null}
+        <h2 id="nova-device-heading" className="text-[12.5px] font-medium text-ws-text">
+          {t('wsProfileDeviceTitle')}
+        </h2>
+        <DeviceBadge compact />
       </div>
       <p className="mt-1.5 text-[11.5px] leading-relaxed text-ws-text-3">
-        {unconfigured
-          ? t('wsHomeCloudUnconfigured')
-          : signedIn
-            ? t('wsHomeCloudSignedIn')
-            : t('wsHomeCloudSignedOut')}
+        {t('wsProfileDeviceBody')}
       </p>
-      {!signedIn && !unconfigured ? (
-        <Link
-          to="/profile"
-          className="nova-btn nova-btn--secondary mt-3 w-full justify-center"
-          style={{ height: '2rem' }}
-        >
-          {t('wsAuthSignIn')}
-          <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
-        </Link>
-      ) : null}
-    </div>
+      <Link
+        to="/profile"
+        className="nova-btn nova-btn--secondary mt-3 w-full justify-center"
+        style={{ height: '2rem' }}
+      >
+        {t('wsManageProfile')}
+        <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
+      </Link>
+    </section>
   );
 }
 
@@ -208,7 +201,7 @@ export default function HomeSurface() {
   const { t } = useTranslation();
   const hour = new Date().getHours();
   const auth = useOptionalAuth();
-  const signedIn = auth?.status === 'signed-in';
+  const ready = auth?.status === 'ready';
   const onDevice = auth?.deviceOnly;
   const [thinking, setThinking] = useState<ThinkingLevel>(readThinkingPreference);
   const { thinking: thinkingCatalogue } = useProviderConfig(!onDevice);
@@ -276,14 +269,14 @@ export default function HomeSurface() {
                 onThinkingChange={setThinking}
                 unavailable={unavailable}
               />
-              {!signedIn && auth?.status !== 'unconfigured' ? (
+              {!ready ? null : (
                 <p className="mt-2.5 text-[11.5px] text-ws-text-3" role="note">
-                  {t('wsHomeSignInNote')}{' '}
+                  {t('wsHomeDeviceNote')}{' '}
                   <Link to="/profile" className="text-ws-accent-ink underline-offset-2 hover:underline">
-                    {t('wsAuthSignIn')}
+                    {t('wsManageProfile')}
                   </Link>
                 </p>
-              ) : null}
+              )}
             </div>
           </div>
         </div>
@@ -452,7 +445,7 @@ export default function HomeSurface() {
             <p className="mt-2.5 text-[10.5px] leading-relaxed text-ws-text-3">{t('wsThinkingLadderHint')}</p>
           </section>}
 
-          <CloudCard />
+          <DeviceCard />
 
           <Link
             to="/explore"

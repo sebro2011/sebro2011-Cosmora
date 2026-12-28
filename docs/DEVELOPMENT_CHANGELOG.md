@@ -3,6 +3,66 @@
 Newest first. Every entry states what changed, which files, and how it was verified.
 Nothing here is a plan; if it was not executed it is not listed.
 
+## 2026-12-28 — The workspace is device-only: the cloud workspace is gone
+
+### What changed
+
+- **One data plane.** `src/data/localSupabaseClient.ts` (a PostgREST/`supabase-js`
+  subset over `localStorage` tables `nova-local-db:<table>`) is now the only place
+  workspace rows live. `src/data/{config,outbox,sync,authApi}.ts`,
+  `src/auth/{AuthPanel,SyncBadge}.tsx`, `server/workspaceConfig.ts`, the
+  `POST /api/workspace/delete-account` flow and the `GET /api/workspace/config`
+  route were deleted; the eighteen `withOutbox(...)` call sites became plain
+  `commit(...)` writes.
+- **`AuthProvider` has no sign-in path.** It opens the device store and reports
+  `status: 'loading' | 'ready'` with `deviceOnly: true`, a credential-less
+  `device-local-user` identity, `profile`, `updateProfile`, `importLocalThread`,
+  `exportData`, `deleteAllData`, `importCloudExport`, plus two test seams
+  (`client`, `storage`). `RequireAuth` gates the workspace with a title-only
+  loading card, so no surface ever renders "please sign in".
+- **Cloud data can still be rescued, read-only.** `scripts/migrate-cloud-to-device.mjs`
+  is a GET-only exporter (service role stays on the operator's machine) that
+  writes `cosmora-cloud-export-v1`; `src/data/cloudExport.ts` validates it before
+  writing, upserts by preserved id, re-keys `user_id` to the device and only takes
+  `display_name` from the profile. The profile page imports it.
+- **Search was rewritten to the SQL contract.** The device `nova_search` RPC now
+  returns `{kind, id, conversation_id, title, snippet, rank, created_at}` with
+  `<mark>` highlighting, a two-character floor and a 1–50 limit clamp, matching
+  `supabase/migrations/20261106_nova_search.sql` field-for-field — the surface was
+  rendering nothing because the old device RPC answered a different shape.
+- **Copy is device-honest in en/si/ta.** Settings says every setting is stored on
+  this device; chat says conversations stay in this browser; the Star Library is a
+  private space on the same device ("Nothing is uploaded anywhere").
+- **Docs and tooling follow the code.** `docs/TECHNICAL_ARCHITECTURE.md` gained an
+  *Auth and data plane* section replacing the cloud/device mode table;
+  `docs/nova/DEPLOYMENT_TROUBLESHOOTING.md` now explains that a 404 from
+  `/api/workspace/config` is correct; `/api/workspace/config` is gone from
+  `docs/API_STATUS_REPORT.md` and `docs/nova/API_INVENTORY.md` (48 routes);
+  `scripts/check-deployment.mjs` probes only what the app calls
+  (`/api/nova/config`, `/`).
+
+### Verified
+
+- `npm run lint` — clean (`tsc --noEmit` + ESLint).
+- `npm test` — 1598 pass / 0 fail across 149 files. The suite is 39 tests smaller
+  than the previous run because the cloud-only suites were deleted rather than
+  kept green against dead code: provider fallback ladders, the `/api/nova/chat`
+  error taxonomy, workspace sync/outbox and the cloud-config probe.
+- Rewritten suites, each run on its own before the chain:
+  `test-workspace-chat.mjs` 26/26 (device store, no `/api/nova/chat` call at all),
+  `test-workspace-search.mjs` 6/6 (device `nova_search`), `test-workspace-modules.mjs`
+  13/13 (private Star Library in `nova-local-db:knowledge_files`),
+  `test-workspace-settings.mjs` 11/11, `test-workspace-home.mjs` 13/13,
+  `test-phase7-1-remediation.mjs` 12/12 (a device reply announces itself as the
+  local engine and never raises a provider alert).
+- `npm run build` + `check:pwa` + `check:bundle-size` — 155 precached entries,
+  entry 96.1 kB gzip, within budget; `npm run build:api` regenerated and committed.
+- `npm run audit:env` — 53 variables, 0 undocumented, no secret reachable from
+  browser code. `python -m unittest discover -s tests` — 107 tests, OK.
+- `npm run test:e2e` — NOT MEASURED: Playwright is not installed in this sandbox.
+
+---
+
 ## 2026-12-28 — `npm ci` was failing CI before the first test ran
 
 ### What changed

@@ -1,10 +1,15 @@
 /**
- * Profile and data — the first real (non-planned) workspace surface.
+ * Profile and data.
  *
- * Everything here is either read from the signed-in session/profile or reported
- * by the sync engine. The "local data" block is the only place the legacy
- * `nasa_ai_chat_thread_v3` thread is mentioned, and the only place that can
- * delete it — after an import has been verified.
+ * Everything here is about *this browser*: who the device identity is, the name
+ * it shows, the data it owns, and the three things a reader can do with that data
+ * — export it, import it (from an export of an old Supabase project, or the
+ * legacy `nasa_ai_chat_thread_v3` thread that predates the workspace), or delete
+ * it. There is no account, no password and no sync state to report.
+ *
+ * History: this surface used to show an account email, an unconfirmed-email
+ * banner with a resend button, a sync badge, and a "Cloud workspace" card. All of
+ * that went with cloud storage; the import path is what replaced it.
  */
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -13,12 +18,12 @@ import {
   CheckCircle2,
   CloudUpload,
   Download,
+  HardDrive,
   Loader2,
-  MailCheck,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthProvider';
-import SyncBadge from '../../auth/SyncBadge';
 
 function downloadJson(payload: unknown, filename: string): void {
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -46,6 +51,8 @@ export default function ProfileSurface() {
   const [saveState, setSaveState] = useState<'idle' | 'saved' | 'error'>('idle');
   const [importState, setImportState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
   const [importedCount, setImportedCount] = useState(0);
+  const [cloudState, setCloudState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
+  const [cloudSummary, setCloudSummary] = useState<string>('');
   const [exporting, setExporting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteState, setDeleteState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
@@ -73,16 +80,43 @@ export default function ProfileSurface() {
   const runImport = async () => {
     setImportState('busy');
     const result = await auth.importLocalThread();
-    if (result.status === 'imported') {
-      setImportedCount(result.count);
-      setImportState('done');
-    } else if (result.status === 'already-imported') {
+    if (result.status === 'imported' || result.status === 'already-imported') {
       setImportedCount(result.count);
       setImportState('done');
     } else if (result.status === 'empty' || result.status === 'unavailable') {
       setImportState('idle');
     } else {
       setImportState('failed');
+    }
+  };
+
+  const runCloudImport = async (file: File) => {
+    setCloudState('busy');
+    setCloudSummary('');
+    try {
+      const payload = JSON.parse(await file.text());
+      const result = await auth.importCloudExport(payload);
+      if (result.ok && result.value) {
+        const parts = Object.entries(result.value.tables).map(([table, count]) => `${table}: ${count}`);
+        setCloudSummary(
+          [
+            parts.join(' · '),
+            t('wsProfileImportCloudFiles', { count: result.value.files }),
+            result.value.filesWithoutBytes > 0
+              ? t('wsProfileImportCloudMissing', { count: result.value.filesWithoutBytes })
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' — '),
+        );
+        setCloudState('done');
+      } else {
+        setCloudState('failed');
+      }
+    } catch {
+      // A file that will not parse is the same answer as one that fails
+      // validation: it is not a Cosmora cloud export.
+      setCloudState('failed');
     }
   };
 
@@ -115,45 +149,20 @@ export default function ProfileSurface() {
       </header>
 
       <div className="flex flex-col gap-4">
-        {/* Account ------------------------------------------------------- */}
-        <section className="nova-card p-5" aria-labelledby={`${baseId}-account`}>
+        {/* This device --------------------------------------------------- */}
+        <section className="nova-card p-5" aria-labelledby={`${baseId}-device`}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 id={`${baseId}-account`} className="text-[14px] font-semibold text-ws-text">
-                {t('wsProfileIdentity')}
+              <h2 id={`${baseId}-device`} className="text-[14px] font-semibold text-ws-text">
+                {t('wsProfileDeviceTitle')}
               </h2>
-              <p className="mt-1 truncate text-[13px] text-ws-text-2" dir="ltr">
-                {auth.user.email}
+              <p className="mt-1 flex items-center gap-1.5 text-[12.5px] text-ws-text-2">
+                <HardDrive size={13} className="text-ws-text-3" aria-hidden="true" />
+                {t('wsProfileDeviceBody')}
               </p>
-              <p className="mt-1 flex items-center gap-1.5 text-[12px] text-ws-text-3">
-                {auth.user.emailConfirmed ? (
-                  <>
-                    <CheckCircle2 size={13} className="text-ws-success" aria-hidden="true" />
-                    {t('wsSignedInAs')}
-                  </>
-                ) : (
-                  <>
-                    <AlertCircle size={13} className="text-ws-danger" aria-hidden="true" />
-                    {t('wsAuthEmailUnconfirmed')}
-                  </>
-                )}
+              <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.14em] text-ws-text-3">
+                {auth.user.id}
               </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <SyncBadge />
-              {!auth.user.emailConfirmed ? (
-                <button
-                  type="button"
-                  className="nova-btn nova-btn--secondary"
-                  onClick={async () => {
-                    const result = await auth.resendVerification(auth.user!.email ?? '');
-                    setNotice(result.ok ? t('wsAuthResent') : t('wsAuthErrUnknown'));
-                  }}
-                >
-                  <MailCheck size={14} aria-hidden="true" />
-                  {t('wsAuthResend')}
-                </button>
-              ) : null}
             </div>
           </div>
 
@@ -198,7 +207,7 @@ export default function ProfileSurface() {
           </div>
         </section>
 
-        {/* Local data ---------------------------------------------------- */}
+        {/* Data ---------------------------------------------------------- */}
         <section className="nova-card p-5" aria-labelledby={`${baseId}-local`}>
           <h2 id={`${baseId}-local`} className="text-[14px] font-semibold text-ws-text">
             {t('wsProfileLocalData')}
@@ -211,7 +220,7 @@ export default function ProfileSurface() {
                   ? t('wsProfileLocalThreadFound', { count: auth.localThreadMessages })
                   : alreadyImported
                     ? t('wsProfileImportDone', { count: auth.migration?.count ?? 0 })
-                    : t('wsProfileLocalData')}
+                    : t('wsProfileLocalDataBody')}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 {canImport ? (
@@ -273,6 +282,49 @@ export default function ProfileSurface() {
             {notice ? (
               <p className="text-[12.5px] text-ws-text-2" role="status">
                 {notice}
+              </p>
+            ) : null}
+          </div>
+
+          <hr className="nova-divider my-4" />
+
+          {/* Import an export of an old cloud project -------------------- */}
+          <div className="flex flex-col gap-2">
+            <h3 className="text-[13px] font-medium text-ws-text">{t('wsProfileImportCloudTitle')}</h3>
+            <p className="max-w-lg text-[12.5px] leading-relaxed text-ws-text-3">
+              {t('wsProfileImportCloudBody')}
+            </p>
+            <label className="nova-btn nova-btn--secondary w-fit cursor-pointer">
+              {cloudState === 'busy' ? (
+                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Upload size={14} aria-hidden="true" />
+              )}
+              {t('wsProfileImportCloud')}
+              <input
+                type="file"
+                accept="application/json,.json"
+                className="sr-only"
+                aria-label={t('wsProfileImportCloud')}
+                disabled={cloudState === 'busy'}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void runCloudImport(file);
+                }}
+              />
+            </label>
+            {cloudState === 'done' ? (
+              <p className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ws-text-2" role="status">
+                <CheckCircle2 size={14} className="text-ws-success" aria-hidden="true" />
+                {t('wsProfileImportCloudDone')}
+                {cloudSummary ? <span className="text-ws-text-3">{cloudSummary}</span> : null}
+              </p>
+            ) : null}
+            {cloudState === 'failed' ? (
+              <p className="nova-error" role="alert">
+                <AlertCircle size={14} aria-hidden="true" />
+                {t('wsProfileImportCloudInvalid')}
               </p>
             ) : null}
           </div>

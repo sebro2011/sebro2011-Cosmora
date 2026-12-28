@@ -1,46 +1,63 @@
-# "Cloud workspace is not configured" — what it actually means
+# "The workspace used to ask about cloud config" — what changed, and what to check
 
-The workspace asks `GET /api/workspace/config` once per page load. The answer
-decides whether accounts, sync and Chat are available. Since Phase 8 the client
-distinguishes *why* an answer is unusable, and the panel shows the reason instead
-of one vague sentence.
+The workspace runs on this device. There is no cloud workspace to configure, so
+`GET /api/workspace/config` is gone and the client never asks for an account,
+a Supabase URL or a publishable key.
 
-## Read the reason
+If you are looking at an old deployment, or at a fork that still has the Phase 2
+cloud code, here is the mapping from each old answer to the new situation:
 
-| Reason shown | HTTP | What happened | Who fixes it |
-| --- | --- | --- | --- |
-| `not-configured` | 200 `{enabled:false}` | Route works; `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` are not set on this environment | Operator (env vars, then redeploy) |
-| `invalid-url` / `invalid-key` / `key-conflict` | 200 | A variable is set but rejected: not a bare `https` origin, not a publishable key, or it matches the service-role key | Operator |
-| `route-missing` | 404 | This deployment is not serving the route at all | Check `vercel.json` rewrites and that `api/index.js` is built and committed |
-| `server-error` | 5xx | The function started and crashed | Vercel → Functions logs |
-| `invalid-response` | 200 `text/html` | The SPA rewrite answered instead of the API | Confirm the request path starts with `/api/` and the function exists |
-| `timeout` | — | No answer within 15 s (cold start or hung request) | Retry; if it persists, check function duration limits |
-| `unreachable` | — | No answer at all: DNS, offline, proxy | Retry; check the URL from another network |
+| Old reason | What it meant | What it means now |
+| --- | --- | --- |
+| `not-configured` | `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` missing | Irrelevant. Nothing in the app reads those variables at runtime; the workspace opens straight into the device store. |
+| `invalid-url` / `invalid-key` / `key-conflict` | A variable was set but rejected | Irrelevant for the workspace. The community and chat features still validate their own Supabase credentials server-side. |
+| `route-missing` (404) | The deployment was not serving the route | **Expected.** The route no longer exists. A 404 here is correct, not a misconfiguration. |
+| `server-error` / `invalid-response` / `timeout` / `unreachable` | The probe could not get a usable answer | Irrelevant: nothing probes this path. Check the routes the app actually calls — see below. |
 
-Everything from `route-missing` downwards is **retryable from the UI** — the
-panel offers *Try again*, which clears the memoised probe and asks again. The
-operator-level reasons deliberately do not offer a retry: pressing it would never
-change the answer.
+## What the deployment must still serve
+
+| Route | Why it matters |
+| --- | --- |
+| `/` | the app shell (SPA rewrite) |
+| `/api/nova/config` | which AI providers are configured; the AI surfaces read it |
+| `/api/nova/diagnostics` | the diagnostics card on the settings page |
+
+Everything else about the workspace — projects, documents, tasks, the Star
+Library, chat history, profile — lives in `localStorage` on the reader's device.
 
 ## Probe the deployment yourself
 
-The sandbox has no outbound network, so run this where you have connectivity:
+This sandbox has no outbound network, so run it where you have connectivity:
 
 ```bash
 npm run check:deployment -- https://your-app.vercel.app
 ```
 
-It calls the same three endpoints the app calls (`/api/workspace/config`,
-`/api/nova/config`, `/`), prints status, content type, timing and body, then the
-verdict and the next step. Exit code is non-zero when the config endpoint is
-unhealthy.
+It calls `/api/nova/config` and `/`, prints status, content type, timing and
+body, then a verdict and the next step. Exit code is non-zero when either
+endpoint is unhealthy.
 
-## Two bugs this fixed
+## Migrating old cloud data
+
+If a reader has data in a Supabase project from an earlier deployment, export it
+read-only and import it into the device store:
+
+```bash
+SUPABASE_URL=https://project.supabase.co \
+SUPABASE_SERVICE_ROLE_KEY=... \
+node scripts/migrate-cloud-to-device.mjs --user <uuid> --out export.json
+```
+
+Then open **Profile → Import cloud export** and choose that file. The importer
+validates the payload before writing, keeps the original row ids, re-keys every
+row to this device, and only takes `display_name` from the profile. See
+`docs/TECHNICAL_ARCHITECTURE.md` for the payload shape and the guarantees.
+
+## Two bugs the old probe had (kept for the record)
 
 1. **A failed probe was cached for the whole session.** One cold start or one
-   offline moment at first paint locked Chat until a hard reload. `retryConnection()`
-   now clears the cache and re-probes.
+   offline moment at first paint locked Chat until a hard reload.
 2. **The timeout was 8 s** — shorter than a normal serverless cold start, which
-   turned a healthy-but-slow deployment into a permanent "unreachable". It is now
-   15 s (`CONFIG_TIMEOUT_MS`) and an abort is reported as `timeout`, not as a
-   network failure.
+   turned a healthy-but-slow deployment into a permanent "unreachable".
+
+Neither can happen now: the workspace makes no such call before it renders.

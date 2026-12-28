@@ -12,7 +12,6 @@ import {
   Flag,
   Pencil,
   Trash2,
-  LogIn,
   ArrowUpDown,
   Sparkles,
 } from 'lucide-react';
@@ -26,7 +25,6 @@ import { selectCommunityFeed, type CommunityFeedScope, type CommunityFeedSort } 
 import { CommunityProfile, CommunityReports } from './CommunitySafety';
 import ScienceGroups from './ScienceGroups';
 import CommunityNotifications from './CommunityNotifications';
-import AuthPanel from '../auth/AuthPanel';
 import { getWorkspaceClient } from '../data/supabaseClient';
 import type { SupportedLanguage } from '../i18n/translations';
 
@@ -127,7 +125,6 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
     registerUnsavedDraft('community-post');
     return () => clearUnsavedDraft('community-post');
   }, [hasDraft]);
-  const [showAuth, setShowAuth] = useState(false);
 
   useEffect(() => { let alive = true; void getWorkspaceClient().then(c => { if (alive) setClient(c); }).catch(() => { if (alive) { setLoading(false); setUnavailable(true); } }); return () => { alive = false; }; }, []);
   // Derive the id once: the dependency array can only name primitives, and the
@@ -171,7 +168,7 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
   };
   const sendPost = (e: FormEvent) => { e.preventDefault(); const value = body.trim(); if (!value || !client) return; void action(async () => { const r = await client.from('community_posts').insert({ body: value }); if (!r.error) setBody(''); return r; }, t.saved); };
   if (loading && !posts.length) return <p role="status">{t.loading}</p>;
-  if (unavailable) return <div className="surface p-6" role="alert"><p>{t.unavailable}</p><button className={`${button} mt-4`} onClick={() => { if (client) void refresh(); else void auth.retryConnection().then(() => window.location.reload()); }}>{t.retry}</button></div>;
+  if (unavailable) return <div className="surface p-6" role="alert"><p>{t.unavailable}</p><button className={`${button} mt-4`} onClick={() => { void refresh(); }}>{t.retry}</button></div>;
   return <div className="community-page">
     <section className="community-overview" aria-label={ui.eyebrow}>
       <div className="community-overview__copy">
@@ -188,7 +185,7 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
     <section aria-label={t.write} aria-busy={loading} className="community-main min-w-0">
       <div className="community-composer surface p-5 sm:p-6">
         <div className="community-composer__heading">
-          <CommunityAvatar name={auth.user?.email || t.member} />
+          <CommunityAvatar name={auth.profile?.display_name || t.member} />
           <div><h2>{t.write}</h2><p className="text-sm leading-relaxed text-ink-2">{t.intro}</p></div>
         </div>
         {auth.user ? <form onSubmit={sendPost} className="community-composer__form mt-4 space-y-3"><label htmlFor="community-post" className="sr-only">{t.write}</label><textarea id="community-post" className={field} value={body} onChange={e => setBody(e.target.value)} maxLength={2000} rows={4} required />
@@ -196,7 +193,7 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
             onClick={() => { setBody(labels.prompt); document.getElementById('community-post')?.focus(); }}>
             <NotebookPen size={15}/>{labels.template}
           </button>}
-          <p className="text-right text-xs text-ink-3">{body.length}/2000 {t.characters}</p><button className={`${button} community-primary`} disabled={busy || !body.trim()}><Send size={15} aria-hidden="true" />{t.publish}</button></form> : <><button className={`${button} community-signin mt-4`} onClick={() => setShowAuth(!showAuth)}><LogIn size={15} aria-hidden="true" />{t.sign}</button>{showAuth && <div className="mt-4"><AuthPanel onAuthenticated={() => setShowAuth(false)} /></div>}</>}
+          <p className="text-right text-xs text-ink-3">{body.length}/2000 {t.characters}</p><button className={`${button} community-primary`} disabled={busy || !body.trim()}><Send size={15} aria-hidden="true" />{t.publish}</button></form> : null}
       </div>
       {client && <div className="community-groups"><ScienceGroups client={client} userId={auth.user?.id || null} lang={lang} onChanged={() => void refresh()} /></div>}
       {message && <p role="status" className="community-message surface p-4 text-sm">{message}</p>}

@@ -80,6 +80,17 @@ const TEST_PROFILE = {
   updated_at: '2026-01-01T00:00:00.000Z',
 };
 
+/** Poll until a condition holds (bounded) — the device store opens async. */
+async function waitFor(act, check, label, timeoutMs = 4000) {
+  const started = Date.now();
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error(`timed out waiting for: ${label}`);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
+}
+
 function jsonResponse(body, status = 200) {
   return {
     ok: status >= 200 && status < 300,
@@ -90,15 +101,10 @@ function jsonResponse(body, status = 200) {
 }
 
 function stubWorkspaceFetch() {
+  // The device workspace makes no configuration request at all; only the
+  // provider inventory is fetched (Settings and the Home reasoning ladder).
   globalThis.fetch = async (input) => {
     const target = String(input);
-    if (target.includes('/api/workspace/config')) {
-      return jsonResponse({
-        enabled: true,
-        url: 'https://project.supabase.co',
-        publishableKey: 'sb_publishable_test_key_123456',
-      });
-    }
     if (target.includes('/api/nova/config')) {
       return jsonResponse({ providers: { auto: true, local: true, arena: false, gemini: false, openrouter: false } });
     }
@@ -106,50 +112,9 @@ function stubWorkspaceFetch() {
   };
 }
 
-async function resetWorkspaceConfig() {
-  const { resetCloudConfigCache } = await import('../src/data/config.ts');
-  resetCloudConfigCache();
-}
-
-function createWorkspaceClient({ signedIn = true } = {}) {
-  const session = signedIn
-    ? { access_token: 'test.workspace.access.token.1234567890', user: TEST_USER }
-    : null;
-  return {
-    auth: {
-      getSession: async () => ({ data: { session }, error: null }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-      signInWithPassword: async () => ({ data: { session }, error: null }),
-      signUp: async () => ({ data: { user: TEST_USER, session: null }, error: null }),
-      signOut: async () => ({ error: null }),
-      resetPasswordForEmail: async () => ({ error: null }),
-      updateUser: async () => ({ error: null }),
-      resend: async () => ({ error: null }),
-    },
-    from: (table) => ({
-      select: () => ({
-        eq: () => ({
-          maybeSingle: async () => ({ data: table === 'profiles' ? { ...TEST_PROFILE } : null, error: null }),
-        }),
-      }),
-      update: (patch) => ({
-        eq: () => ({
-          select: () => ({ maybeSingle: async () => ({ data: { ...TEST_PROFILE, ...patch }, error: null }) }),
-        }),
-      }),
-      insert: (row) => ({
-        select: () => ({ single: async () => ({ data: { ...TEST_PROFILE, ...row }, error: null }) }),
-      }),
-    }),
-    rpc: async () => ({ data: null, error: null }),
-    storage: { from: () => ({}) },
-  };
-}
-
 test('workspace shell renders, searches, switches theme and explains planned modules', async () => {
   const dom = installDom();
   stubWorkspaceFetch();
-  await resetWorkspaceConfig();
   const { act } = await import('react');
   const { createRoot } = await import('react-dom/client');
   const React = (await import('react')).default;
@@ -176,17 +141,14 @@ test('workspace shell renders, searches, switches theme and explains planned mod
             null,
             React.createElement(
               AuthProvider,
-              { createClient: async () => createWorkspaceClient() },
-              React.createElement(App),
+              null, React.createElement(App),
             ),
           ),
         ),
       ),
     );
   });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 60));
-  });
+  await waitFor(act, () => Boolean(document.querySelector('aside[aria-label="Workspace navigation"]')), 'shell');
 
   // 1. Shell structure: one nav landmark, all thirteen destinations linked.
   const sidebar = document.querySelector('aside[aria-label="Workspace navigation"]');
@@ -215,14 +177,15 @@ test('workspace shell renders, searches, switches theme and explains planned mod
     `every planned module is flagged (model ${plannedItems.length}, rendered ${plannedFlags.length})`,
   );
 
-  // 3. The provider inventory lives on Settings now; Home keeps the reasoning
-  //    ladder and its honesty note about online models.
+  // 3. Provider inventory and the reasoning ladder belong to Settings: a device
+  //    workspace has no provider catalogue to rank, so Home must not draw them.
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
   });
-  assert.match(container.textContent, /Reasoning ladder/);
-  assert.match(container.textContent, /served by an online model/);
+  assert.equal(container.textContent.includes('Reasoning ladder'), false,
+    'no reasoning ladder without a provider catalogue');
   assert.equal(container.textContent.includes('AI providers'), false, 'the provider card is off the dashboard');
+  assert.match(container.textContent, /stored in this browser only/, 'the device note replaces the cloud card');
 
   // 4. Command palette: opens on ⌘K, filters, closes on Escape.
   await act(async () => {
@@ -302,11 +265,10 @@ test('workspace shell renders, searches, switches theme and explains planned mod
   dom.window.close();
 });
 
-test('every NOVA route requires an account while the public Explore front door stays open', async () => {
+test('every workspace route opens on this device and the public front door stays public', async () => {
   const dom = installDom();
   const realFetch = globalThis.fetch;
   stubWorkspaceFetch();
-  await resetWorkspaceConfig();
 
   const { act } = await import('react');
   const React = (await import('react')).default;
@@ -317,6 +279,8 @@ test('every NOVA route requires an account while the public Explore front door s
   const { RouterProvider, navigate } = await import('../src/app/router.tsx');
   const App = (await import('../src/App.tsx')).default;
   const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
+  const { resetWorkspaceClient } = await import('../src/data/supabaseClient.ts');
+  resetWorkspaceClient();
   const root = createRoot(document.getElementById('root'));
 
   try {
@@ -331,26 +295,22 @@ test('every NOVA route requires an account while the public Explore front door s
             React.createElement(
               RouterProvider,
               null,
-              React.createElement(
-                AuthProvider,
-                { createClient: async () => createWorkspaceClient({ signedIn: false }) },
-                React.createElement(App),
-              ),
+              React.createElement(AuthProvider, null, React.createElement(App)),
             ),
           ),
         ),
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
+    await waitFor(act, () => Boolean(document.querySelector('aside[aria-label="Workspace navigation"]')), 'shell');
 
+    // There is no account to require: the gate is "has this browser opened its
+    // store yet", and it never draws a form.
     const emailField = () => document.querySelector('input[type="email"]');
-    assert.ok(emailField(), 'a configured signed-out visitor receives the account form');
-    assert.match(document.body.textContent || '', /Sign in or create an account to use NOVA Workspace/);
-    assert.match(document.body.textContent || '', /Create account/);
-    assert.equal(document.querySelector('aside[aria-label="Workspace navigation"]'), null,
-      'the workspace shell is hidden until sign-in');
+    const passwordField = () => document.querySelector('input[type="password"]');
+    assert.equal(emailField(), null, 'no email field exists anywhere in the shell');
+    assert.equal(passwordField(), null, 'no password field exists anywhere in the shell');
+    assert.doesNotMatch(document.body.textContent || '', /Sign in or create an account/);
+    assert.ok(document.querySelector('aside[aria-label="Workspace navigation"]'), 'the workspace is open');
 
     for (const path of [
       '/workspace', '/chat', '/news', '/projects', '/documents', '/documents/private-doc',
@@ -360,13 +320,14 @@ test('every NOVA route requires an account while the public Explore front door s
       await act(async () => {
         navigate(path);
       });
-      assert.ok(emailField(), `${path} remains behind the account gate`);
-      assert.equal(document.querySelector('aside[aria-label="Workspace navigation"]'), null,
-        `${path} does not expose Workspace navigation before sign-in`);
-      if (path === '/chat') {
-        assert.equal(document.querySelector('#nova-chat-composer'), null,
-          'the chat composer never mounts before sign-in');
-      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      assert.equal(emailField(), null, `${path} asks for no account`);
+      assert.ok(
+        document.querySelector('aside[aria-label="Workspace navigation"]'),
+        `${path} renders inside the shell`,
+      );
     }
 
     await act(async () => {
@@ -490,7 +451,6 @@ test('Explore still mounts its science destinations behind the workspace', async
 async function renderShell(acceptQuery) {
   const dom = installDom(acceptQuery);
   stubWorkspaceFetch();
-  await resetWorkspaceConfig();
   const { act } = await import('react');
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
@@ -513,19 +473,15 @@ async function renderShell(acceptQuery) {
           React.createElement(
             RouterProvider,
             null,
-            React.createElement(
-              AuthProvider,
-              { createClient: async () => createWorkspaceClient() },
-              React.createElement(App),
-            ),
+            React.createElement(AuthProvider, null, React.createElement(App)),
           ),
         ),
       ),
     );
   });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 60));
-  });
+  // The device store opens asynchronously; wait for the shell rather than
+  // guessing a delay.
+  await waitFor(act, () => Boolean(document.querySelector('aside[aria-label="Workspace navigation"]')), 'shell');
 
   const cleanup = async () => {
     await act(async () => {
@@ -718,8 +674,7 @@ test('the front door is COSMORA, not the NOVA workspace', async () => {
               null,
               React.createElement(
                 AuthProvider,
-                { createClient: async () => createWorkspaceClient() },
-                React.createElement(App),
+                null, React.createElement(App),
               ),
             ),
           ),

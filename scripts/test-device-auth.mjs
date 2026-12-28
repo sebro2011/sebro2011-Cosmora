@@ -14,8 +14,8 @@
  *   3. sign-out really signs out, including across a fresh client;
  *   4. passwords, when local accounts do exist, are salted PBKDF2;
  *   5. password reset reports "no email delivery" instead of pretending to send;
- *   6. a configured deployment gets the real Supabase client (which is what
- *      makes the server's bearer requirement satisfiable).
+ *   6. the workspace client is always the device adapter — there is no cloud
+ *      client, no configuration probe and no runtime mode choice any more.
  *
  * Run: node --import tsx --test --test-force-exit scripts/test-device-auth.mjs
  */
@@ -32,9 +32,7 @@ import {
   hashPassword,
   verifyPassword,
 } from '../src/data/localSupabaseClient.ts';
-import { mapAuthError } from '../src/data/authApi.ts';
-import { getCloudClient, getDeviceClient, isDeviceClient, resetCloudClient } from '../src/data/supabaseClient.ts';
-import { isUnconfiguredDeployment, resetCloudConfigCache } from '../src/data/config.ts';
+import { getDeviceClient, getWorkspaceClient, isDeviceClient, resetWorkspaceClient } from '../src/data/supabaseClient.ts';
 
 function memoryStorage() {
   const data = new Map();
@@ -209,86 +207,75 @@ test('password reset reports that no email can be sent', async () => {
   const client = createLocalSupabaseClient(storage);
   const result = await client.auth.resetPasswordForEmail('someone@example.com');
   assert.ok(result.error, 'the caller must not be told a message was sent');
-  assert.equal(mapAuthError(result.error), 'no-email-delivery');
+  // There is no transport and no account email any more; the adapter still
+  // answers honestly instead of reporting a message that was never sent.
+  assert.match(String(result.error.message), /email delivery is not available/i);
   assert.equal((await client.auth.resend({ email: 'someone@example.com' })).error !== null, true);
 });
 
-/* --------------------------------------------------------------- cloud choice */
+/* ------------------------------------------------------- device-only workspace */
 
-test('an unconfigured deployment resolves to device, a configured one to Supabase', async () => {
+test('the workspace client is the device adapter, never a Supabase client', async () => {
+  // A deployment that "has Supabase configured" changes nothing: the app no
+  // longer probes for one and there is no code path that builds a cloud client.
   const originalFetch = globalThis.fetch;
-  resetCloudClient();
-  resetCloudConfigCache();
+  let probed = false;
+  resetWorkspaceClient();
   try {
-    globalThis.fetch = async () => ({
-      ok: false,
-      status: 404,
-      headers: { get: () => 'text/html' },
-      json: async () => ({}),
-    });
-    assert.equal(await getCloudClient(), null, 'no configuration means no cloud client');
-
-    const device = await getDeviceClient();
-    assert.equal(isDeviceClient(device), true);
-    assert.ok(device.auth.getSession, 'device mode still has a usable auth surface');
+    globalThis.fetch = async () => {
+      probed = true;
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) };
+    };
+    const client = await getWorkspaceClient();
+    assert.equal(isDeviceClient(client), true, 'the workspace client is local');
+    assert.equal(await getDeviceClient(), client, 'one instance per page');
+    assert.equal(probed, false, 'opening the workspace never calls the network');
+    assert.ok(client.auth.getSession, 'device mode still has a usable auth surface');
   } finally {
     globalThis.fetch = originalFetch;
-    resetCloudClient();
-    resetCloudConfigCache();
-  }
-
-  resetCloudClient();
-  resetCloudConfigCache();
-  try {
-    globalThis.fetch = async () => ({
-      ok: true,
-      status: 200,
-      headers: { get: () => 'application/json' },
-      json: async () => ({
-        enabled: true,
-        url: 'https://example-project.supabase.co',
-        publishableKey: 'sb_publishable_test_key_value_1234567890',
-      }),
-    });
-    const client = await getCloudClient();
-    assert.ok(client, 'a configured deployment gets a real client');
-    assert.equal(isDeviceClient(client), false, 'and it is NOT the localStorage shim');
-  } finally {
-    globalThis.fetch = originalFetch;
-    resetCloudClient();
-    resetCloudConfigCache();
+    resetWorkspaceClient();
   }
 });
 
-test('only an explicit "no cloud here" answer may move a reader onto the device', async () => {
-  // A 200 with no url/key is a *decision*: this deployment has no cloud.
-  assert.equal(isUnconfiguredDeployment({ enabled: false, reason: 'not-configured' }), true);
-  assert.equal(isUnconfiguredDeployment({ enabled: false, reason: 'invalid-key' }), true);
-
-  // A probe that failed is an outage, not a decision: retrying may find a
-  // perfectly configured deployment, and switching to device mode would hide
-  // that and start writing device data behind the operator's back.
-  for (const reason of ['unreachable', 'timeout', 'server-error', 'invalid-response', 'route-missing']) {
-    assert.equal(
-      isUnconfiguredDeployment({ enabled: false, reason }),
-      false,
-      `${reason} must not be treated as "device mode"`,
-    );
+test('cloud storage code, routes and settings are gone from the tree', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  for (const path of [
+    '../src/data/config.ts',
+    '../src/data/outbox.ts',
+    '../src/data/sync.ts',
+    '../src/data/authApi.ts',
+    '../src/auth/AuthPanel.tsx',
+    '../src/auth/SyncBadge.tsx',
+    '../server/workspaceConfig.ts',
+  ]) {
+    assert.throws(() => read(path), /ENOENT/, `${path} must be deleted`);
   }
-  assert.equal(isUnconfiguredDeployment(null), false, 'no answer yet is not an answer');
-  assert.equal(
-    isUnconfiguredDeployment({ enabled: true, url: 'https://x.supabase.co', publishableKey: 'k' }),
-    false,
-    'a configured deployment never resolves to device mode',
-  );
+
+  const client = read('../src/data/supabaseClient.ts');
+  assert.doesNotMatch(client, /getCloudClient|loadCloudConfig|@supabase\/supabase-js';\)?\nimport \{ createClient/,
+    'no cloud client factory remains');
+  assert.match(client, /createLocalSupabaseClient/, 'the device adapter is the only client');
+
+  const provider = read('../src/auth/AuthProvider.tsx');
+  assert.doesNotMatch(provider, /signInWithPassword|resetPasswordForEmail|SyncEngine|Outbox/,
+    'no sign-in, password or sync machinery remains');
+
+  const server = read('../server.ts');
+  assert.doesNotMatch(server, /workspaceConfigRouter|workspace\/config/, 'the config route is unmounted');
 });
 
-/* ------------------------------------------------------------ wiring assertions */
-
-test('the app no longer forces device mode for every visitor', () => {
-  const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
-  assert.equal(/<AuthProvider deviceOnly>/.test(main), false, 'the deployment chooses the mode at runtime');
-  const provider = readFileSync(new URL('../src/auth/AuthProvider.tsx', import.meta.url), 'utf8');
-  assert.match(provider, /getDeviceClient/, 'device mode uses the explicit device client');
-  assert.match(provider, /getCloudClient/, 'cloud mode uses the real client factory');
+test('the shell has no sign-in affordance left', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  for (const path of [
+    '../src/auth/AccountMenu.tsx',
+    '../src/auth/RequireAuth.tsx',
+    '../src/workspace/profile/ProfileSurface.tsx',
+  ]) {
+    const source = read(path);
+    assert.doesNotMatch(source, /signIn|signUp|signOut|resetPassword|resendVerification/,
+      `${path} must not offer a cloud account action`);
+  }
+  const provider = read('../src/auth/AuthProvider.tsx');
+  assert.match(provider, /importCloudExport/, 'the cloud export import is wired');
+  assert.match(provider, /status: AuthStatus/, 'the provider still reports readiness');
 });

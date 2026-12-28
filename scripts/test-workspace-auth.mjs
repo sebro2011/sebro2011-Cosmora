@@ -1,11 +1,16 @@
 /**
- * Workspace authentication — UI behaviour tests (Phase 3B).
+ * The device workspace provider — behaviour tests.
  *
- * A fake Supabase client is injected through `<AuthProvider createClient>`, so
- * these tests exercise the real provider, panel, guard and copy without a
- * network or a project. Scenarios: no cloud configured, wrong password, correct
- * sign-in, sign-up that needs email confirmation, resend, the route guard, and
- * Sinhala/Tamil rendering.
+ * Cosmora has no accounts, so there is no sign-in panel, no password recovery and
+ * no cloud probe left to test. What still needs pinning down is what the provider
+ * promises a reader on first open:
+ *
+ *   1. it opens this browser's store and mints the device identity;
+ *   2. the profile row is created once and reused on the next visit;
+ *   3. browser preferences win over whatever the profile row says;
+ *   4. profile edits, export, delete and cloud-export import reach the store;
+ *   5. a malformed cloud export is refused before anything is written;
+ *   6. the workspace gate shows the surface, never a form.
  *
  * Run: node --import tsx --test --test-force-exit scripts/test-workspace-auth.mjs
  */
@@ -15,111 +20,82 @@ import { JSDOM } from 'jsdom';
 
 /* ------------------------------------------------------------------- fixtures */
 
-const PROFILE = {
-  id: 'user-1',
-  display_name: 'Ada',
-  locale: 'en',
-  theme: 'system',
-  reduce_motion: false,
-  high_contrast: false,
-  sidebar_collapsed: false,
-  font_scale: 1,
-  preferred_provider: 'auto',
-  default_surface: 'home',
-  created_at: '2026-01-01T00:00:00.000Z',
-  updated_at: '2026-01-01T00:00:00.000Z',
+const GOOD_EXPORT = {
+  format: 'cosmora-cloud-export-v1',
+  version: 1,
+  exported_at: '2026-06-01T00:00:00.000Z',
+  source_user_id: 'cloud-user-1',
+  tables: {
+    projects: [
+      {
+        id: 'project-1',
+        user_id: 'cloud-user-1',
+        name: 'Project One',
+        description: '',
+        instructions: '',
+        color: null,
+        archived: false,
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    conversations: [
+      {
+        id: 'conversation-1',
+        user_id: 'cloud-user-1',
+        project_id: 'project-1',
+        title: 'Migrated chat',
+        archived: false,
+        pinned: false,
+        last_message_at: '2026-01-02T00:00:00.000Z',
+        deleted_at: null,
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-02T00:00:00.000Z',
+      },
+    ],
+    messages: [
+      {
+        id: 'message-1',
+        conversation_id: 'conversation-1',
+        user_id: 'cloud-user-1',
+        role: 'user',
+        content: 'Where is the ISS?',
+        provider: null,
+        model: null,
+        is_error: false,
+        seq: 1,
+        created_at: '2026-01-02T00:00:00.000Z',
+        updated_at: '2026-01-02T00:00:00.000Z',
+      },
+    ],
+    tasks: [
+      {
+        id: 'task-1',
+        user_id: 'cloud-user-1',
+        project_id: 'project-1',
+        title: 'Read the sky tonight',
+        notes: '',
+        status: 'todo',
+        priority: 'medium',
+        due_date: null,
+        position: 1,
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    profiles: [{ id: 'cloud-user-1', display_name: 'Cloud Ada' }],
+  },
+  files: [],
 };
 
-function createFakeClient(options = {}) {
-  const state = {
-    session: options.session ?? null,
-    listeners: [],
-    profile: { ...PROFILE },
-    profileUpdates: [],
-    calls: { signIn: 0, signUp: 0, signOut: 0, resend: 0, reset: 0 },
-    signInError: options.signInError ?? null,
-    signUpNeedsConfirmation: options.signUpNeedsConfirmation ?? true,
-    signUpError: options.signUpError ?? null,
+function memoryStorage(seed = {}) {
+  const data = new Map(Object.entries(seed));
+  return {
+    data,
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, String(value)),
+    removeItem: (key) => data.delete(key),
   };
-
-  const emit = (event, session) => {
-    for (const listener of state.listeners) listener(event, session);
-  };
-
-  const profileChain = () => {
-    const chain = {
-      select: () => chain,
-      eq: () => chain,
-      maybeSingle: async () => ({ data: state.profile, error: null }),
-      single: async () => ({ data: state.profile, error: null }),
-    };
-    return chain;
-  };
-
-  const client = {
-    auth: {
-      getSession: async () => ({ data: { session: state.session }, error: null }),
-      onAuthStateChange: (callback) => {
-        state.listeners.push(callback);
-        return { data: { subscription: { unsubscribe: () => {} } } };
-      },
-      signInWithPassword: async ({ email }) => {
-        state.calls.signIn += 1;
-        if (state.signInError) return { data: null, error: { message: state.signInError } };
-        state.session = {
-          user: { id: 'user-1', email, email_confirmed_at: '2026-01-01T00:00:00.000Z' },
-        };
-        emit('SIGNED_IN', state.session);
-        return { data: { session: state.session }, error: null };
-      },
-      signUp: async ({ email }) => {
-        state.calls.signUp += 1;
-        if (state.signUpError) return { data: null, error: { message: state.signUpError } };
-        if (state.signUpNeedsConfirmation) {
-          return { data: { user: { id: 'user-1', email }, session: null }, error: null };
-        }
-        state.session = { user: { id: 'user-1', email, email_confirmed_at: null } };
-        emit('SIGNED_IN', state.session);
-        return { data: { user: { id: 'user-1', email }, session: state.session }, error: null };
-      },
-      signOut: async () => {
-        state.calls.signOut += 1;
-        state.session = null;
-        emit('SIGNED_OUT', null);
-        return { error: null };
-      },
-      resetPasswordForEmail: async () => {
-        state.calls.reset += 1;
-        return { error: null };
-      },
-      updateUser: async () => ({ error: null }),
-      resend: async () => {
-        state.calls.resend += 1;
-        return { error: null };
-      },
-    },
-    from(table) {
-      assert.equal(table, 'profiles', 'auth flows only touch profiles');
-      return {
-        select: () => profileChain(),
-        insert: async () => ({ error: null }),
-        update: (patch) => {
-          state.profileUpdates.push(patch);
-          state.profile = { ...state.profile, ...patch };
-          const chain = {
-            eq: () => chain,
-            select: () => chain,
-            maybeSingle: async () => ({ data: state.profile, error: null }),
-          };
-          return chain;
-        },
-      };
-    },
-    rpc: async () => ({ error: null }),
-    storage: { from: () => ({ upload: async () => ({ error: null }), remove: async () => ({ error: null }) }) },
-  };
-
-  return { client, state };
 }
 
 /* ----------------------------------------------------------------- jsdom setup */
@@ -131,9 +107,6 @@ function installDom() {
   });
   const { window } = dom;
   window.scrollTo = () => {};
-  // AuthProvider defers its config fetch to idle time (src/auth/AuthProvider.tsx). Browsers with
-  // requestIdleCallback run it almost immediately; jsdom lacks it, so the app falls back to a
-  // 900 ms timer that outlasts this file's short settle windows. Model the browser here.
   window.requestIdleCallback = (cb) => window.setTimeout(cb, 0);
   window.cancelIdleCallback = (id) => window.clearTimeout(id);
   window.matchMedia = (query) => ({
@@ -169,14 +142,12 @@ function installDom() {
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
 
-  // The provider asks the server for config; answer "not configured" so the
-  // unconfigured path is exercised deterministically.
-  globalThis.fetch = async () => ({
-    ok: true,
-    status: 200,
-    headers: { get: () => 'application/json' },
-    json: async () => ({ enabled: false, reason: 'not-configured' }),
-  });
+  // Nothing in a device workspace may call the network. Record any attempt.
+  globalThis.__fetches = [];
+  globalThis.fetch = async (input) => {
+    globalThis.__fetches.push(String(input));
+    throw new Error(`unexpected network call: ${String(input)}`);
+  };
 
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   return dom;
@@ -214,7 +185,7 @@ async function mount(elementFactory) {
 }
 
 /** Poll until a condition holds (bounded). Used instead of fixed delays. */
-async function until(act, check, label, timeoutMs = 3000) {
+async function until(act, check, label, timeoutMs = 4000) {
   const started = Date.now();
   while (!check()) {
     if (Date.now() - started > timeoutMs) throw new Error(`timed out waiting for: ${label}`);
@@ -224,480 +195,251 @@ async function until(act, check, label, timeoutMs = 3000) {
   }
 }
 
-async function settle(act, ms = 30) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
+async function click(app, element) {
+  await app.act(async () => {
+    element.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await app.act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
   });
 }
 
-async function type(act, input, value) {
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    setter.call(input, value);
-    input.dispatchEvent(new window.Event('input', { bubbles: true }));
-  });
+/**
+ * A probe surface: it renders the provider's state and exposes the actions the
+ * profile screen uses, so the tests drive the real provider, not a copy of it.
+ */
+function probeFactory(storage, capture) {
+  return async (React) => {
+    const { useAuth, AuthProvider } = await import('../src/auth/AuthProvider.tsx');
+    function Probe() {
+      const auth = useAuth();
+      globalThis.__probe = auth;
+      capture.auth = auth;
+      return React.createElement(
+        'div',
+        null,
+        React.createElement('span', { id: 'status' }, auth.status),
+        React.createElement('span', { id: 'user' }, auth.user?.id ?? ''),
+        React.createElement('span', { id: 'name' }, auth.profile?.display_name ?? ''),
+        React.createElement('span', { id: 'theme' }, auth.profile?.theme ?? ''),
+        React.createElement(
+          'button',
+          { id: 'rename', type: 'button', onClick: () => void auth.updateProfile({ display_name: 'Ada' }) },
+          'rename',
+        ),
+        React.createElement(
+          'button',
+          { id: 'export', type: 'button', onClick: async () => { capture.export = await auth.exportData(); } },
+          'export',
+        ),
+        React.createElement(
+          'button',
+          {
+            id: 'import-good',
+            type: 'button',
+            onClick: async () => { capture.import = await auth.importCloudExport(GOOD_EXPORT); },
+          },
+          'import good',
+        ),
+        React.createElement(
+          'button',
+          {
+            id: 'import-bad',
+            type: 'button',
+            onClick: async () => {
+              capture.import = await auth.importCloudExport({ format: 'something-else', version: 9 });
+            },
+          },
+          'import bad',
+        ),
+        React.createElement(
+          'button',
+          { id: 'delete', type: 'button', onClick: async () => { capture.delete = await auth.deleteAllData(); } },
+          'delete',
+        ),
+      );
+    }
+    return React.createElement(AuthProvider, { storage }, React.createElement(Probe));
+  };
 }
 
-async function submit(act, form) {
-  await act(async () => {
-    form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-  });
-  await settle(act);
+/**
+ * The device store lives in `window.localStorage` (that is what the client uses);
+ * the provider's `storage` prop only carries preferences and the migration
+ * marker. Tests read rows through the same place the app writes them.
+ */
+function rows(dom, table) {
+  return JSON.parse(dom.window.localStorage.getItem(`nova-local-db:${table}`) || '[]');
+}
+
+async function openWorkspace(storage, seed) {
+  const dom = installDom();
+  const { resetWorkspaceClient } = await import('../src/data/supabaseClient.ts');
+  resetWorkspaceClient();
+  if (seed) for (const [key, value] of Object.entries(seed)) storage.setItem(key, value);
+  const capture = {};
+  const app = await mount(probeFactory(storage, capture));
+  await until(app.act, () => document.getElementById('status')?.textContent === 'ready', 'workspace ready');
+  return { dom, app, capture };
 }
 
 /* ----------------------------------------------------------------------- tests */
 
-test('with no cloud configured the panel explains itself and offers no form', async () => {
-  const dom = installDom();
+test('the workspace opens on this device without touching the network', async () => {
+  const { dom, app } = await openWorkspace(memoryStorage());
   try {
-    const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-    const { default: AuthPanel } = await import('../src/auth/AuthPanel.tsx');
-
-    const app = await mount((React) =>
-      React.createElement(
-        AuthProvider,
-        { createClient: async () => null },
-        React.createElement(AuthPanel),
-      ),
-    );
-    await settle(app.act, 60);
-
-    const text = app.text();
-    assert.match(text, /Cloud workspace is not configured/);
-    assert.match(text, /Explore still works/);
-    assert.equal(document.querySelector('input[type="email"]'), null, 'no fake form');
-    assert.equal(document.querySelector('button[type="submit"]'), null);
-    await app.unmount();
+    assert.equal(document.getElementById('status').textContent, 'ready');
+    assert.equal(document.getElementById('user').textContent, 'device-local-user');
+    assert.deepEqual(globalThis.__fetches, [], 'opening the workspace makes no request');
+    assert.equal(dom.window.localStorage.getItem('nova-auth') !== null, true, 'a device session exists');
   } finally {
     dom.window.close();
   }
 });
 
-test('a probe that never reached the server can be retried', async () => {
+test('the profile row is created once and reused on the next visit', async () => {
   const dom = installDom();
+  const { resetWorkspaceClient } = await import('../src/data/supabaseClient.ts');
+  resetWorkspaceClient();
   try {
-    const { resetCloudConfigCache } = await import('../src/data/config.ts');
-    resetCloudConfigCache();
-    let calls = 0;
-    globalThis.fetch = async () => {
-      calls += 1;
-      throw new Error('offline');
-    };
+    const storage = memoryStorage();
+    const capture = {};
+    const first = await mount(probeFactory(storage, capture));
+    await until(first.act, () => document.getElementById('status')?.textContent === 'ready', 'first open');
+    const before = rows(dom, 'profiles');
+    assert.equal(before.length, 1, 'one profile row for the device identity');
+    await first.unmount();
 
-    const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-    const { default: AuthPanel } = await import('../src/auth/AuthPanel.tsx');
-
-    const app = await mount((React) =>
-      React.createElement(AuthProvider, { createClient: async () => null }, React.createElement(AuthPanel)),
-    );
-    await settle(app.act, 60);
-
-    assert.match(app.text(), /could not be reached/);
-    const retry = [...document.querySelectorAll('button')].find((button) =>
-      /Try again/.test(button.textContent || ''),
-    );
-    assert.ok(retry, 'an unreachable endpoint offers a retry');
-
-    const before = calls;
-    await app.act(async () => {
-      retry.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    });
-    await settle(app.act, 60);
-    assert.ok(calls > before, 'the retry probes the endpoint again instead of reusing the cache');
-    await app.unmount();
+    // A second visit in the same browser: a fresh provider, the same store.
+    resetWorkspaceClient();
+    const second = await mount(probeFactory(memoryStorage(), {}));
+    await until(second.act, () => document.getElementById('status')?.textContent === 'ready', 'second open');
+    const after = rows(dom, 'profiles');
+    assert.equal(after.length, 1, 'a second visit does not duplicate the profile');
+    assert.equal(after[0].created_at, before[0].created_at, 'the existing row is reused');
   } finally {
     dom.window.close();
   }
 });
 
-test('missing credentials are not retryable and name the variables', async () => {
-  const dom = installDom();
+test('browser preferences win over the stored profile, without a sync round-trip', async () => {
+  const storage = memoryStorage({ nova_theme: 'dark', nova_motion: 'reduced' });
+  const { dom, app } = await openWorkspace(storage);
   try {
-    const { resetCloudConfigCache } = await import('../src/data/config.ts');
-    resetCloudConfigCache();
-    const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-    const { default: AuthPanel } = await import('../src/auth/AuthPanel.tsx');
-
-    const app = await mount((React) =>
-      React.createElement(AuthProvider, { createClient: async () => null }, React.createElement(AuthPanel)),
-    );
-    await settle(app.act, 60);
-
-    assert.match(app.text(), /SUPABASE_URL/);
-    assert.match(app.text(), /SUPABASE_PUBLISHABLE_KEY/);
-    const retry = [...document.querySelectorAll('button')].find((button) =>
-      /Try again/.test(button.textContent || ''),
-    );
-    assert.equal(retry, undefined, 'configuration is an operator problem, not a retry loop');
-    assert.match(app.text(), /Explore keeps working offline/);
-    await app.unmount();
+    assert.equal(document.getElementById('theme').textContent, 'dark');
+    const profileRows = rows(dom, 'profiles');
+    assert.equal(profileRows[0].theme, 'dark', 'the device value is mirrored into the row');
+    assert.equal(profileRows[0].reduce_motion, true);
+    assert.deepEqual(globalThis.__fetches, [], 'mirroring happens locally');
   } finally {
     dom.window.close();
   }
 });
 
-test('a first visit resolves to the premium light theme', async () => {
-  const dom = installDom();
+test('a profile edit lands in the device store and in provider state', async () => {
+  const storage = memoryStorage();
+  const { dom, app } = await openWorkspace(storage);
   try {
-    const { useTheme } = await import('../src/app/theme.tsx');
-    const app = await mount((React) => {
-      const Probe = () => {
-        const theme = useTheme();
-        return React.createElement('p', { id: 'theme-probe' }, `${theme.preference}:${theme.theme}`);
-      };
-      return React.createElement(Probe);
-    });
-    await settle(app.act, 20);
-
-    // jsdom reports no colour-scheme preference, so this only passes if light is
-    // the product default rather than whatever the OS says.
-    assert.equal(document.getElementById('theme-probe').textContent, 'light:light');
-    assert.equal(document.documentElement.getAttribute('data-nova-theme'), 'light');
-    await app.unmount();
+    await click(app, document.getElementById('rename'));
+    assert.equal(document.getElementById('name').textContent, 'Ada');
+    assert.equal(rows(dom, 'profiles')[0].display_name, 'Ada');
   } finally {
     dom.window.close();
   }
 });
 
-test('wrong credentials show a translated error and never a raw message', async () => {
-  const dom = installDom();
+test('export returns the workspace payload the app downloads', async () => {
+  const storage = memoryStorage();
+  const { dom, app, capture } = await openWorkspace(storage);
   try {
-    const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-    const { default: AuthPanel } = await import('../src/auth/AuthPanel.tsx');
-    const { client, state } = createFakeClient({ signInError: 'Invalid login credentials' });
-
-    const app = await mount((React) =>
-      React.createElement(
-        AuthProvider,
-        { createClient: async () => client },
-        React.createElement(AuthPanel),
-      ),
-    );
-    await settle(app.act, 60);
-
-    const email = document.querySelector('input[type="email"]');
-    const password = document.querySelector('input[type="password"]');
-    assert.ok(email && password, 'sign-in form rendered');
-    await type(app.act, email, 'ada@example.com');
-    await type(app.act, password, 'correct horse battery');
-
-    await submit(app.act, document.querySelector('form'));
-
-    assert.equal(state.calls.signIn, 1);
-    const alert = document.querySelector('[role="alert"]');
-    assert.ok(alert, 'error is announced');
-    assert.match(alert.textContent, /Email or password is incorrect/);
-    assert.doesNotMatch(app.text(), /Invalid login credentials/, 'raw provider text is never shown');
-    await app.unmount();
+    await click(app, document.getElementById('import-good'));
+    await click(app, document.getElementById('export'));
+    assert.equal(capture.export.ok, true);
+    assert.equal(capture.export.value.format, 'nova-workspace-export-v1');
+    assert.equal(capture.export.value.projects.length, 1);
+    assert.equal(capture.export.value.messages.length, 1);
   } finally {
     dom.window.close();
   }
 });
 
-test('sign-up mismatch is announced accessibly and never reaches the auth service', async () => {
-  const dom = installDom();
+test('a cloud export is imported idempotently, re-keyed to the device identity', async () => {
+  const storage = memoryStorage();
+  const { dom, app, capture } = await openWorkspace(storage);
   try {
-    const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-    const { default: AuthPanel } = await import('../src/auth/AuthPanel.tsx');
-    const { client, state } = createFakeClient();
+    await click(app, document.getElementById('import-good'));
+    assert.equal(capture.import.ok, true, 'the import succeeds');
+    assert.equal(capture.import.value.tables.projects, 1);
+    assert.equal(capture.import.value.tables.messages, 1);
 
-    const app = await mount((React) =>
-      React.createElement(
-        AuthProvider,
-        { createClient: async () => client },
-        React.createElement(AuthPanel, { initialMode: 'sign-up' }),
-      ),
-    );
-    await settle(app.act, 60);
+    const messages = rows(dom, 'messages');
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].user_id, 'device-local-user', 'rows belong to this device');
+    assert.equal(messages[0].conversation_id, 'conversation-1', 'ids are preserved for links');
 
-    const email = document.querySelector('input[type="email"]');
-    const [password, confirm] = document.querySelectorAll('input[type="password"]');
-    assert.ok(email && password && confirm, 'sign-up renders both password fields');
-    await type(app.act, email, 'new@example.com');
-    await type(app.act, password, 'a long enough password');
+    // The device profile keeps its own identity; only the name may travel.
+    const profiles = rows(dom, 'profiles');
+    assert.equal(profiles.length, 1);
+    assert.equal(profiles[0].id, 'device-local-user');
 
-    const reveal = document.querySelector('button[aria-label="Show password"]');
-    assert.ok(reveal, 'password visibility control has a translated accessible name');
-    await app.act(async () => {
-      reveal.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    });
-    assert.equal(password.type, 'text', 'the visibility control reveals the password');
-    assert.equal(reveal.getAttribute('aria-pressed'), 'true');
-
-    await type(app.act, confirm, 'a different password');
-    await submit(app.act, document.querySelector('form'));
-
-    assert.equal(state.calls.signUp, 0, 'mismatched passwords are rejected before the request');
-    const alert = document.querySelector('[role="alert"]');
-    assert.match(alert.textContent, /passwords do not match/i);
-    assert.equal(password.getAttribute('aria-invalid'), 'true');
-    assert.equal(confirm.getAttribute('aria-invalid'), 'true');
-    assert.ok(password.getAttribute('aria-describedby').includes(alert.id));
-    assert.ok(confirm.getAttribute('aria-describedby').includes(alert.id));
-    await app.unmount();
+    // Importing the same file again changes nothing.
+    await click(app, document.getElementById('import-good'));
+    assert.equal(rows(dom, 'messages').length, 1, 'a repeated import does not duplicate rows');
   } finally {
     dom.window.close();
   }
 });
 
-test('a successful sign-in resolves the session and loads the profile', async () => {
-  const dom = installDom();
+test('a malformed cloud export is refused before anything is written', async () => {
+  const storage = memoryStorage();
+  const { dom, app, capture } = await openWorkspace(storage);
   try {
-    const { AuthProvider, useAuth } = await import('../src/auth/AuthProvider.tsx');
-    const { default: AuthPanel } = await import('../src/auth/AuthPanel.tsx');
-    const { client, state } = createFakeClient();
-    let authenticated = false;
-    let snapshot = null;
-
-    function Probe() {
-      const auth = useAuth();
-      snapshot = auth;
-      return React.createElement('p', null, auth.status);
-    }
-    const React = (await import('react')).default;
-
-    const app = await mount((R) =>
-      R.createElement(
-        AuthProvider,
-        { createClient: async () => client },
-        R.createElement(
-          'div',
-          null,
-          R.createElement(Probe),
-          R.createElement(AuthPanel, { onAuthenticated: () => { authenticated = true; } }),
-        ),
-      ),
-    );
-    await settle(app.act, 60);
-
-    await type(app.act, document.querySelector('input[type="email"]'), 'ada@example.com');
-    await type(app.act, document.querySelector('input[type="password"]'), 'correct horse battery');
-    await submit(app.act, document.querySelector('form'));
-
-    assert.equal(state.calls.signIn, 1);
-    assert.equal(authenticated, true, 'onAuthenticated fired');
-    assert.equal(snapshot.status, 'signed-in');
-    assert.equal(snapshot.user.email, 'ada@example.com');
-    assert.equal(snapshot.user.emailConfirmed, true);
-    assert.equal(snapshot.profile.display_name, 'Ada');
-    assert.equal(React.version.startsWith('19'), true);
-    await app.unmount();
+    await click(app, document.getElementById('import-bad'));
+    assert.equal(capture.import.ok, false);
+    assert.equal(capture.import.code, 'invalid-export');
+    assert.equal(dom.window.localStorage.getItem('nova-local-db:projects'), null, 'nothing was written');
   } finally {
     dom.window.close();
   }
 });
 
-test('sign-up that needs email confirmation shows the inbox state and can resend', async () => {
-  const dom = installDom();
+test('deleting workspace data empties the tables and keeps the device identity', async () => {
+  const storage = memoryStorage();
+  const { dom, app, capture } = await openWorkspace(storage);
   try {
-    const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-    const { default: AuthPanel } = await import('../src/auth/AuthPanel.tsx');
-    const { client, state } = createFakeClient({ signUpNeedsConfirmation: true });
-
-    const app = await mount((React) =>
-      React.createElement(
-        AuthProvider,
-        { createClient: async () => client },
-        React.createElement(AuthPanel, { initialMode: 'sign-up' }),
-      ),
-    );
-    await settle(app.act, 60);
-
-    await type(app.act, document.querySelector('input[type="email"]'), 'new@example.com');
-    const passwords = document.querySelectorAll('input[type="password"]');
-    assert.equal(passwords.length, 2, 'password + confirmation');
-    for (const field of passwords) await type(app.act, field, 'a long enough password');
-
-    await submit(app.act, document.querySelector('form'));
-    await settle(app.act, 40);
-
-    assert.equal(state.calls.signUp, 1);
-    assert.match(app.text(), /Check your inbox/);
-    assert.match(app.text(), /new@example.com/, 'the address is echoed back');
-
-    const resend = [...document.querySelectorAll('button')].find((node) =>
-      /Resend confirmation email/.test(node.textContent || ''),
-    );
-    assert.ok(resend, 'resend action present');
-    await app.act(async () => {
-      resend.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    });
-    await settle(app.act, 40);
-    assert.equal(state.calls.resend, 1);
-    assert.match(app.text(), /Confirmation email sent again/);
-    await app.unmount();
+    await click(app, document.getElementById('import-good'));
+    await click(app, document.getElementById('delete'));
+    assert.equal(capture.delete.ok, true);
+    assert.equal(rows(dom, 'messages').length, 0);
+    assert.equal(document.getElementById('user').textContent, 'device-local-user', 'identity survives');
   } finally {
     dom.window.close();
   }
 });
 
-test('the guard shows the panel when signed out and the surface when signed in', async () => {
+test('the gate shows the workspace, never a sign-in form', async () => {
   const dom = installDom();
+  const { resetWorkspaceClient } = await import('../src/data/supabaseClient.ts');
+  resetWorkspaceClient();
   try {
     const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
     const { default: RequireAuth } = await import('../src/auth/RequireAuth.tsx');
-    const { client } = createFakeClient();
-
     const app = await mount((React) =>
       React.createElement(
         AuthProvider,
-        { createClient: async () => client },
+        { storage: memoryStorage() },
         React.createElement(
           RequireAuth,
           null,
-          React.createElement('p', null, 'SECRET WORKSPACE CONTENT'),
+          React.createElement('p', { id: 'surface' }, 'workspace'),
         ),
       ),
     );
-    await settle(app.act, 60);
-
-    assert.doesNotMatch(app.text(), /SECRET WORKSPACE CONTENT/, 'content is not rendered');
-    assert.ok(document.querySelector('input[type="email"]'), 'sign-in form is shown instead');
-    assert.ok(document.querySelector('.nova-auth-frame'), 'the guard uses the immersive sign-in layout');
-    assert.ok(document.querySelector('.nova-auth-aside'), 'the full-page brand panel is present');
-
-    await type(app.act, document.querySelector('input[type="email"]'), 'ada@example.com');
-    await type(app.act, document.querySelector('input[type="password"]'), 'correct horse battery');
-    await submit(app.act, document.querySelector('form'));
-    await settle(app.act, 40);
-
-    assert.match(app.text(), /SECRET WORKSPACE CONTENT/, 'content renders once signed in');
+    await until(app.act, () => Boolean(document.getElementById('surface')), 'surface rendered');
+    assert.equal(document.querySelector('input[type="email"]'), null, 'no email field');
+    assert.equal(document.querySelector('input[type="password"]'), null, 'no password field');
     await app.unmount();
   } finally {
     dom.window.close();
   }
 });
-
-test('device preferences are mirrored to the profile on sign-in (device wins)', async () => {
-  const dom = installDom();
-  try {
-    const { AuthProvider, useAuth } = await import('../src/auth/AuthProvider.tsx');
-    const { client, state } = createFakeClient();
-    window.localStorage.setItem('nova_theme', 'light');
-    window.localStorage.setItem('i18nextLng', 'si');
-    window.localStorage.setItem('nova_sidebar_collapsed', 'true');
-
-    let snapshot = null;
-    function Probe() {
-      snapshot = useAuth();
-      return null;
-    }
-    const React = (await import('react')).default;
-
-    const app = await mount((R) =>
-      R.createElement(
-        AuthProvider,
-        { createClient: async () => client },
-        R.createElement(Probe),
-      ),
-    );
-    await settle(app.act, 60);
-
-    // Sign in by emitting the auth event the client would emit.
-    await app.act(async () => {
-      for (const listener of state.listeners) {
-        listener('SIGNED_IN', {
-          user: { id: 'user-1', email: 'ada@example.com', email_confirmed_at: '2026-01-01T00:00:00.000Z' },
-        });
-      }
-    });
-    await settle(app.act, 60);
-
-    const mirror = state.profileUpdates.at(-1);
-    assert.ok(mirror, 'a profile update was issued');
-    assert.equal(mirror.theme, 'light');
-    assert.equal(mirror.locale, 'si');
-    assert.equal(mirror.sidebar_collapsed, true);
-    assert.equal(snapshot.profile.theme, 'light');
-    await app.unmount();
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('the panel is fully translated in Sinhala and Tamil', async () => {
-  const dom = installDom();
-  try {
-    const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-    const { default: AuthPanel } = await import('../src/auth/AuthPanel.tsx');
-    const { client } = createFakeClient();
-
-    const app = await mount((React) =>
-      React.createElement(
-        AuthProvider,
-        { createClient: async () => client },
-        React.createElement(AuthPanel, { layout: 'immersive' }),
-      ),
-    );
-    await settle(app.act, 60);
-
-    await app.act(async () => {
-      await app.i18n.changeLanguage('si');
-    });
-    assert.match(app.text(), /පුරනය වන්න/);
-    assert.match(app.text(), /මුරපදය/);
-    assert.match(app.text(), /විශ්වය වඩා පැහැදිලිව දැකීම/);
-    assert.doesNotMatch(app.text(), /SPACE SCIENCE WORKSPACE/);
-    assert.match(document.querySelector('.nova-auth-password-toggle').getAttribute('aria-label'), /මුරපදය පෙන්වන්න/);
-
-    await app.act(async () => {
-      await app.i18n.changeLanguage('ta');
-    });
-    assert.match(app.text(), /உள்நுழையவும்/);
-    assert.match(app.text(), /கடவுச்சொல்/);
-    assert.match(app.text(), /பிரபஞ்சத்தைத் தெளிவாகப் பார்ப்பது/);
-    assert.doesNotMatch(app.text(), /SPACE SCIENCE WORKSPACE/);
-    assert.match(document.querySelector('.nova-auth-password-toggle').getAttribute('aria-label'), /கடவுச்சொல்லைக் காட்டு/);
-    assert.doesNotMatch(app.text(), /Sign in to NOVA/);
-
-    await app.act(async () => {
-      await app.i18n.changeLanguage('en');
-    });
-    await app.unmount();
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('regression: the auth status moves loading → unconfigured with its reason', async () => {
-  const dom = installDom();
-  try {
-    const { AuthProvider, useAuth } = await import('../src/auth/AuthProvider.tsx');
-    const React = (await import('react')).default;
-    const seen = [];
-    function Probe() {
-      const auth = useAuth();
-      const key = `${auth.status}|${auth.reason ?? 'none'}`;
-      if (seen[seen.length - 1] !== key) seen.push(key);
-      return null;
-    }
-    const app = await mount((R) =>
-      R.createElement(AuthProvider, { createClient: async () => null }, R.createElement(Probe)),
-    );
-    await until(app.act, () => seen.includes('unconfigured|not-configured'), 'unconfigured status');
-    assert.equal(seen[0], 'loading|none', 'the first state is loading');
-    assert.equal(seen[seen.length - 1], 'unconfigured|not-configured');
-    await app.unmount();
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('regression: without requestIdleCallback the deferred bootstrap still resolves (fallback timer)', async () => {
-  const dom = installDom();
-  try {
-    delete window.requestIdleCallback;
-    delete window.cancelIdleCallback;
-    const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-    const { default: AuthPanel } = await import('../src/auth/AuthPanel.tsx');
-    const app = await mount((React) =>
-      React.createElement(AuthProvider, { createClient: async () => null }, React.createElement(AuthPanel)),
-    );
-    await until(app.act, () => /Cloud workspace is not configured/.test(app.text()), 'unconfigured panel via fallback timer');
-    assert.equal(document.querySelector('input[type="email"]'), null, 'no form once unconfigured');
-    await app.unmount();
-  } finally {
-    dom.window.close();
-  }
-});
-

@@ -71,7 +71,7 @@ async function settle(act, ms = 40) {
   });
 }
 
-async function mount(Component, { client: authClient } = {}) {
+async function mount(Component, { provider = false } = {}) {
   const React = (await import('react')).default;
   const { act } = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -80,9 +80,11 @@ async function mount(Component, { client: authClient } = {}) {
   document.getElementById('root').innerHTML = '';
   const root = createRoot(document.getElementById('root'));
   let surface = React.createElement(Component);
-  if (authClient) {
+  if (provider) {
+    // The device workspace provider: no client is injected because there is no
+    // cloud client to inject.
     const { AuthProvider } = await import('../src/auth/AuthProvider.tsx');
-    surface = React.createElement(AuthProvider, { createClient: async () => authClient }, surface);
+    surface = React.createElement(AuthProvider, null, surface);
   }
   await act(async () => {
     root.render(React.createElement(I18nextProvider, { i18n }, surface));
@@ -91,6 +93,7 @@ async function mount(Component, { client: authClient } = {}) {
   return {
     act,
     settle: (ms) => settle(act, ms),
+    until: (check, label) => until(act, check, label),
     text: () => document.getElementById('root').textContent || '',
     unmount: async () => {
       await act(async () => {
@@ -98,6 +101,16 @@ async function mount(Component, { client: authClient } = {}) {
       });
     },
   };
+}
+
+async function until(act, check, label, timeoutMs = 4000) {
+  const started = Date.now();
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error(`timed out waiting for: ${label}`);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
 }
 
 async function typeInto(act, element, value) {
@@ -130,67 +143,6 @@ async function click(act, element) {
 
 const button = (label) =>
   [...document.querySelectorAll('button')].find((node) => (node.textContent || '').trim() === label);
-
-function createCloudClient() {
-  const files = [];
-  const uploads = [];
-  const removals = [];
-  let nextId = 1;
-
-  const client = {
-    auth: {
-      getSession: async () => ({ data: { session: { user: { id: 'user-cloud', email: 'reader@example.com', email_confirmed_at: '2026-01-01T00:00:00.000Z' } } }, error: null }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-    },
-    from(table) {
-      let action = 'select';
-      let payload = null;
-      let id = null;
-      const query = {
-        select() { return this; },
-        insert(value) { action = 'insert'; payload = value; return this; },
-        delete() { action = 'delete'; return this; },
-        eq(key, value) { if (key === 'id') id = value; return this; },
-        order() { return this; },
-        limit() { return this; },
-        maybeSingle() { return this.run(true); },
-        single() { return this.run(true); },
-        async run(single = false) {
-          if (table === 'profiles') return { data: null, error: null };
-          if (table !== 'knowledge_files') return { data: null, error: null };
-          if (action === 'insert') {
-            const row = {
-              ...payload,
-              id: `cloud-file-${nextId++}`,
-              created_at: '2026-12-18T00:00:00.000Z',
-              index_status: 'ready',
-              extracted_text: typeof payload.extracted_text === 'string' ? payload.extracted_text : 'indexed text',
-            };
-            files.unshift(row);
-            return { data: single ? row : null, error: null };
-          }
-          if (action === 'delete') {
-            const index = files.findIndex((file) => file.id === id);
-            if (index >= 0) files.splice(index, 1);
-            return { data: null, error: null };
-          }
-          return { data: [...files], error: null };
-        },
-        then(resolve, reject) { return this.run().then(resolve, reject); },
-      };
-      return query;
-    },
-    storage: {
-      from(bucket) {
-        return {
-          async upload(path, bytes, options) { uploads.push({ bucket, path, bytes, options }); return { error: null }; },
-          async remove(paths) { removals.push({ bucket, paths }); return { error: null }; },
-        };
-      },
-    },
-  };
-  return { client, files, uploads, removals };
-}
 
 /* ---------------------------------------------------------------- the store */
 
@@ -443,49 +395,43 @@ test('star library: pasted text is stored with the bytes it actually has', async
   await app.unmount();
 });
 
-test('star library: cloud upload is explicit, private, indexed and opts into NOVA retrieval', async () => {
+test('star library: adding to the private library stores it here, indexes it and opts into NOVA retrieval', async () => {
   const dom = installDom();
-  const originalFetch = globalThis.fetch;
-  const { resetCloudConfigCache } = await import('../src/data/config.ts');
-  resetCloudConfigCache();
-  globalThis.fetch = async () => ({
-    ok: true,
-    status: 200,
-    headers: { get: () => 'application/json' },
-    json: async () => ({ enabled: true, url: 'https://workspace.supabase.co', publishableKey: 'sb_publishable_test' }),
-  });
-
   try {
-    const cloud = createCloudClient();
     const { default: StarLibrarySurface } = await import('../src/workspace/modules/StarLibrarySurface.tsx');
     const { recordsFor } = await import('../src/workspace/modules/records.ts');
-    const app = await mount(StarLibrarySurface, { client: cloud.client });
-    await app.settle(100);
+    const { resetWorkspaceClient } = await import('../src/data/supabaseClient.ts');
+    resetWorkspaceClient();
+    const app = await mount(StarLibrarySurface, { provider: true });
+    // The provider opens the device store asynchronously; wait for the surface.
+    await app.until(() => /Private library/.test(app.text()), 'private library');
+    await app.settle(120);
 
-    assert.match(app.text(), /Private cloud library/);
-    assert.match(app.text(), /Nothing is uploaded automatically/);
+    assert.match(app.text(), /Private library/);
+    assert.match(app.text(), /Nothing is uploaded anywhere/);
     assert.match(app.text(), /No private sources yet/);
 
-    await typeInto(app.act, document.querySelector('#nova-lib-name'), 'M31 cloud notes.txt');
+    await typeInto(app.act, document.querySelector('#nova-lib-name'), 'M31 notes.txt');
     await typeInto(app.act, document.querySelector('#nova-lib-text'), 'Andromeda has a bright core and visible dust lanes.');
-    await click(app.act, button('Upload to private library'));
+    await click(app.act, button('Add to private library'));
+    await app.settle(150);
 
-    assert.equal(cloud.uploads.length, 1);
-    assert.match(cloud.uploads[0].path, /^user-cloud\//, 'storage path is scoped to the signed-in user');
-    assert.equal(cloud.uploads[0].options.contentType, 'text/plain');
-    assert.match(app.text(), /M31 cloud notes\.txt/);
+    const files = JSON.parse(window.localStorage.getItem('nova-local-db:knowledge_files') || '[]');
+    assert.equal(files.length, 1, 'the source is a row on this device');
+    assert.equal(files[0].user_id, 'device-local-user', 'scoped to the device identity');
+    assert.match(files[0].storage_path, /^device-local-user\//, 'the stored object stays in the owner folder');
+    assert.equal(files[0].index_status, 'ready', 'text was indexed for retrieval');
+    assert.match(app.text(), /M31 notes\.txt/);
     assert.match(app.text(), /Indexed for NOVA/);
-    assert.equal(recordsFor('library').length, 0, 'a private cloud upload is not mislabeled as device storage');
+    assert.equal(recordsFor('library').length, 0, 'a private upload is not mislabeled as a device note');
 
     await click(app.act, button('Ask NOVA'));
-    assert.match(window.sessionStorage.getItem('nova_pending_prompt') || '', /M31 cloud notes\.txt/);
-    assert.equal(window.sessionStorage.getItem('nova_pending_saved_sources'), 'true', 'cloud source retrieval is opted in for this prompt only');
+    assert.match(window.sessionStorage.getItem('nova_pending_prompt') || '', /M31 notes\.txt/);
+    assert.equal(window.sessionStorage.getItem('nova_pending_saved_sources'), 'true', 'source retrieval is opted in for this prompt only');
     assert.equal(window.location.pathname, '/chat');
 
     await app.unmount();
   } finally {
-    globalThis.fetch = originalFetch;
-    resetCloudConfigCache();
     dom.window.close();
   }
 });

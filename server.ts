@@ -18,7 +18,6 @@ import { getNovaPublicConfig, handleNovaChatRequest } from './server/novaChat.js
 import { handleNovaDiagnostics } from './server/novaDiagnostics.js';
 import { setupNasaRoutes } from './server/nasaRoutes.ts';
 import { createMarsPhotosRouter } from './server/marsPhotos.ts';
-import { workspaceConfigRouter } from './server/workspaceConfig.ts';
 import { authenticateWorkspaceChat } from './server/workspaceChatAuth.ts';
 import { spaceNewsRouter } from './server/spaceNews.ts';
 import { forgeRouter } from './server/forgeRoutes.ts';
@@ -152,7 +151,6 @@ app.use('/api/community', rateLimit({ windowMs: 60_000, max: 20, keyPrefix: 'com
 
 // Workspace cloud configuration: cheap, read-only, but still rate-limited so it
 // cannot be used to fingerprint the deployment.
-app.use('/api/workspace/config', rateLimit({ windowMs: 60_000, max: 60, keyPrefix: 'workspace-config' }));
 
 // NOVA chat family: expensive AI calls — strict limit per IP, consolidated
 // across all four chat entry points so a single IP cannot burst across paths.
@@ -431,7 +429,6 @@ app.use('/api/earth', earthRouter);
 app.use('/api/space-videos', spaceVideosRouter);
 app.use('/api/community', communityVideosRouter);
 // Workspace cloud config (Phase 3B) — publishable key only, never the service role.
-app.use('/api/workspace', workspaceConfigRouter);
 // Space news + astronomy papers. Keys are read server-side only; the client
 // learns which providers are configured, never the key values.
 app.use('/api/news', spaceNewsRouter);
