@@ -85,9 +85,32 @@ test('parseNovaImportFile accepts valid files and rejects invalid ones', () => {
   assert.throws(() => parseNovaImportFile(JSON.stringify({ version: NOVA_EXPORT_VERSION, messages: [{ role: 'hacker', content: 'x' }] })), /No messages/);
 });
 
-test('/api/youtube/meta rejects bad input and reports fetch failures', async () => {
+test('/api/youtube/meta rejects bad input, never fabricates a duration, and reports upstream failures', async () => {
   // eslint-disable-next-line no-unused-vars
   const { app } = await import('../server.ts');
+  const { durationCache } = await import('../server/youtubeMeta.ts');
+
+  /**
+   * The route calls `fetch` for the watch page, so the upstream has to be
+   * stubbed — this test used to assert 502 because the *sandbox* had no egress,
+   * and CI (which does have internet) answered 200 from the real YouTube page.
+   * A test that depends on the machine's network is not a test. Requests to the
+   * local server still go through; only YouTube is intercepted.
+   */
+  const realFetch = globalThis.fetch;
+  let youtubeResponse = () => {
+    throw new TypeError('fetch failed: no upstream in tests');
+  };
+  globalThis.fetch = (input, init) => {
+    const target = typeof input === 'string' ? input : input.url;
+    // Match the host, not the string: the local request carries the YouTube URL
+    // percent-encoded in its query string, and a substring test swallowed it.
+    let host = '';
+    try { host = new URL(target).hostname; } catch { /* not a URL: pass through */ }
+    const upstream = host === 'youtu.be' || /(^|\.)youtube\.com$/.test(host);
+    if (upstream) return youtubeResponse(target, init);
+    return realFetch(input, init);
+  };
 
   let server;
   try {
@@ -112,12 +135,46 @@ test('/api/youtube/meta rejects bad input and reports fetch failures', async () 
     // No outbound network to YouTube in this sandbox: a valid URL must surface a
     // verification failure rather than fabricate a duration. 502 (upstream
     // unreachable) is the honest status — a 404 would claim the video is gone.
-    const valid = await request('/api/youtube/meta?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ');
-    assert.equal(valid.statusCode, 502);
-    assert.equal(valid.body.videoId, 'dQw4w9WgXcQ');
-    assert.equal(valid.body.code, 'YOUTUBE_UNAVAILABLE');
-    assert.equal(valid.body.error, 'youtube-unavailable');
+    const videoUrl = 'https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ';
+
+    // 1. Upstream unreachable: 502, because a 404 would claim the video is gone.
+    durationCache.clear();
+    const unreachable = await request(`/api/youtube/meta?url=${videoUrl}`);
+    assert.equal(unreachable.statusCode, 502);
+    assert.equal(unreachable.body.videoId, 'dQw4w9WgXcQ');
+    assert.equal(unreachable.body.code, 'YOUTUBE_UNAVAILABLE');
+    assert.equal(unreachable.body.error, 'youtube-unavailable');
+
+    // 2. Upstream says the video is gone: 404, and the two failures stay distinct.
+    durationCache.clear();
+    youtubeResponse = () => new Response('gone', { status: 404 });
+    const gone = await request(`/api/youtube/meta?url=${videoUrl}`);
+    assert.equal(gone.statusCode, 404);
+    assert.equal(gone.body.code, 'VIDEO_NOT_FOUND');
+
+    // 3. The happy path, stubbed: the duration comes from the watch page, and the
+    //    response says where it came from rather than implying the Data API.
+    durationCache.clear();
+    youtubeResponse = () =>
+      new Response('ytInitialPlayerResponse = {"videoDetails":{"lengthSeconds":"212"}};', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      });
+    const measured = await request(`/api/youtube/meta?url=${videoUrl}`);
+    assert.equal(measured.statusCode, 200);
+    assert.equal(measured.body.videoId, 'dQw4w9WgXcQ');
+    assert.equal(measured.body.durationSeconds, 212);
+    assert.equal(measured.body.source, 'watch-page');
+
+    // 4. A page with no duration is not a duration: still 404, never a guess.
+    durationCache.clear();
+    youtubeResponse = () => new Response('<html><body>nothing here</body></html>', { status: 200 });
+    const unreadable = await request(`/api/youtube/meta?url=${videoUrl}`);
+    assert.equal(unreadable.statusCode, 404);
+    assert.equal(unreadable.body.code, 'VIDEO_NOT_FOUND');
   } finally {
+    globalThis.fetch = realFetch;
+    durationCache.clear();
     if (server) await new Promise((resolve) => server.close(resolve));
   }
 });

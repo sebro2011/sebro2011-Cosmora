@@ -22,9 +22,19 @@ Nothing here is a plan; if it was not executed it is not listed.
   removing one of them fails a test instead of CI. The Python job
   (`python · COSMORA_AI_v3`) passed on that same run in 56 s.
 
+- The same CI run also found a **test that depended on the machine's network**
+  (`scripts/test-youtube-meta.mjs`): it asserted 502 for a valid YouTube URL
+  because the sandbox has no egress, so CI — which does — answered 200 from the
+  real watch page. The upstream is now stubbed by hostname (local requests still
+  pass through), and the case covers all four outcomes: unreachable → 502,
+  deleted → 404, a watch page with a duration → 200 `source: 'watch-page'`, and a
+  page without one → 404 rather than a guess.
+
 ### Verified
 
 - `npm ci --no-audit --no-fund` — clean, 851 packages, from the committed lock.
+- `npm run test:youtube-meta` — 11 pass / 0 fail, with no network access needed
+  in either direction.
 - `npx eslint 'src/**/*.{ts,tsx}'` on that fresh install — clean (the shim still
   loads TypeScript 6 for typescript-eslint).
 - `npm run test:hygiene` — 9 pass / 0 fail.
