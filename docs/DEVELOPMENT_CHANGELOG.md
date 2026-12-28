@@ -35,6 +35,12 @@ Nothing here is a plan; if it was not executed it is not listed.
 - `npm ci --no-audit --no-fund` — clean, 851 packages, from the committed lock.
 - `npm run test:youtube-meta` — 11 pass / 0 fail, with no network access needed
   in either direction.
+- The next run (`52250120365`) reached step 57 and found the *same class* once
+  more in `scripts/test-security-performance.mjs`: it asserted `no-store` on
+  `/api/youtube/meta`, which is `public, max-age=3600` when the upstream answers.
+  The cache-header assertions now use `/api/nova/diagnostics` and a 401 from
+  `/api/nova/chat` — both answered locally, both `no-store` in every
+  environment.
 - `npx eslint 'src/**/*.{ts,tsx}'` on that fresh install — clean (the shim still
   loads TypeScript 6 for typescript-eslint).
 - `npm run test:hygiene` — 9 pass / 0 fail.
