@@ -27,7 +27,23 @@
   try {
     var path = (window.location && window.location.pathname) || '/';
     var isHomeHeroRoute = /^\/(?:explore(?:\/home)?)?\/?$/i.test(path);
-    if (isHomeHeroRoute && document.head && !document.head.querySelector('link[data-hero-earth-preload="true"]')) {
+    if (isHomeHeroRoute && document.head && !document.head.querySelector('link[data-hero-earth-preload], link[data-hero-world-preload]')) {
+      // Match ExploreLoading even before React starts. Never preload an arbitrary stored URL.
+      var world;
+      try {
+        var appearance = JSON.parse(localStorage.getItem('cosmora:personalization:v1') || '{}');
+        world = appearance && appearance.world;
+      } catch (_) {}
+      if (world === 'mars' || world === 'moon') {
+        var poster = document.createElement('link');
+        poster.rel = 'preload';
+        poster.as = 'image';
+        poster.href = '/images/orb-' + world + '.webp';
+        poster.setAttribute('fetchpriority', 'high');
+        poster.setAttribute('data-hero-world-preload', world);
+        document.head.appendChild(poster);
+        return;
+      }
       var preload = document.createElement('link');
       preload.setAttribute('rel', 'preload');
       preload.setAttribute('as', 'image');

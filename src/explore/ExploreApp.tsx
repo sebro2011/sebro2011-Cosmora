@@ -22,6 +22,7 @@ import WelcomeScreen from '../components/WelcomeScreen';
 import { persistWelcomePreference, shouldStartWelcome } from '../lib/welcome';
 import { spaceSoundscape } from '../utils/spaceSoundscape';
 import { useFavorites } from '../utils/favorites';
+import { PALETTE, usePersonalization } from '../app/personalization';
 import { useTheme } from '../app/theme';
 import { ArrowLeft, Download } from 'lucide-react';
 
@@ -395,8 +396,12 @@ export default function ExploreApp({ tab, onSelectTab, onExitToWorkspace, onOpen
 
   /* ------------------------------------------------------------ render */
 
+  const { prefs } = usePersonalization();
+  const colors = PALETTE[prefs.accent];
   return (
-    <div className="explore-space flex min-h-screen flex-col bg-void text-ink">
+    <div className="explore-space flex min-h-screen flex-col bg-void text-ink"
+      data-accent={prefs.accent} data-sky={prefs.sky}
+      style={{ '--personal-glow': colors.glow, '--personal-edge': colors.edge } as React.CSSProperties}>
       {/* Honour prefers-reduced-motion across every framer-motion surface
           (page transitions, floating widgets, modals): transform/layout
           animations become instant while opacity cross-fades remain. The

@@ -8,6 +8,8 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { PALETTE, usePersonalization } from './personalization';
+import { useTheme } from './theme';
 import { useMediaQuery } from './hooks';
 import type { AppRoute } from './router';
 import Sidebar, { readCollapsedPreference, SIDEBAR_STORAGE_KEY } from './Sidebar';
@@ -34,6 +36,15 @@ function titleFor(route: AppRoute, t: (key: string) => string, lang: SupportedLa
 
 export default function AppShell({ route, children }: { route: AppRoute; children: ReactNode }) {
   const { t, i18n } = useTranslation();
+  const { prefs } = usePersonalization();
+  const { theme, highContrast } = useTheme();
+  const colors = PALETTE[prefs.accent];
+  const accentStyle = prefs.accent === 'blue' || highContrast ? undefined : {
+    '--color-ws-accent': theme === 'light' ? colors.solid : colors.glow,
+    '--color-ws-accent-solid': colors.solid,
+    '--color-ws-accent-ink': theme === 'light' ? colors.ink : colors.glow,
+    '--color-ws-accent-2': theme === 'light' ? colors.ink : colors.edge,
+  } as React.CSSProperties;
   const lang = ((i18n.language || 'en').slice(0, 2) as SupportedLanguage) || 'en';
   /**
    * The fixed mobile bar is hidden from 1024px up (`lg:hidden`), NOT from 768px.
@@ -73,6 +84,7 @@ export default function AppShell({ route, children }: { route: AppRoute; childre
     const onKeyDown = (event: KeyboardEvent) => {
       const meta = event.metaKey || event.ctrlKey;
       const target = event.target as HTMLElement | null;
+      if (target?.closest?.('.customize-layer')) return;
       const typing =
         !!target &&
         (target.tagName === 'INPUT' ||
@@ -123,7 +135,7 @@ export default function AppShell({ route, children }: { route: AppRoute; childre
   }, [nextTitle]);
 
   return (
-    <div className="nova-app">
+    <div className="nova-app" style={accentStyle}>
       <a href="#nova-main" className="skip-link">
         {t('wsSkipToContent')}
       </a>

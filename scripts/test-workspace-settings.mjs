@@ -455,3 +455,43 @@ test('Settings offers no account controls', async () => {
     dom.window.close();
   }
 });
+
+test('customization rejects unknown assets and section IDs, including corrupted older device settings', async () => {
+  const { DEFAULTS, parsePersonalization } = await import('../src/app/personalization.tsx');
+  for (const raw of [null, 'not json', 'null', '[]', 'false', '{}']) {
+    assert.deepEqual(parsePersonalization(raw), DEFAULTS);
+  }
+  const data = parsePersonalization(JSON.stringify({
+    sky: 'url(https://invalid.example)', glass: 'ultra', accent: 'mint',
+    world: '../missing', order: ['chat', 'chat', 'bad', 3, 'signals'],
+    hidden: ['earth', 'bad', 'earth'], calendar: 'false',
+  }));
+  assert.deepEqual(data, { ...DEFAULTS, accent: 'mint',
+    order: ['chat', 'signals', 'sky', 'overview', 'earth', 'discovery'], hidden: ['earth'] });
+});
+
+test('home arrows preserve the full section list and never wrap or mutate the default', async () => {
+  const { moveSection, SECTIONS } = await import('../src/app/personalization.tsx');
+  assert.equal(moveSection(SECTIONS, 'sky', -1), SECTIONS);
+  assert.equal(moveSection(SECTIONS, 'chat', 1), SECTIONS);
+  const moved = moveSection(SECTIONS, 'signals', -1);
+  assert.deepEqual(moved.slice(0, 2), ['signals', 'sky']);
+  assert.equal(SECTIONS[0], 'sky');
+  assert.deepEqual(moveSection(moved, 'signals', 1), SECTIONS);
+});
+
+test('each palette has readable buttons and text on the light and dark workspace surfaces', async () => {
+  const { PALETTE } = await import('../src/app/personalization.tsx');
+  function luminance(color) {
+    const linear = color.match(/[0-9a-f]{2}/gi).map(channel => {
+      const x = Number.parseInt(channel, 16) / 255;
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    });
+    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+  }
+  for (const { solid, ink, glow, edge } of Object.values(PALETTE)) {
+    for (const [light, dark] of [['#ffffff', solid], ['#f1f3f9', ink], [glow, '#1d2130'], [edge, '#081931']]) {
+      assert.ok((luminance(light) + 0.05) / (luminance(dark) + 0.05) >= 4.5, light + ' and ' + dark);
+    }
+  }
+});
