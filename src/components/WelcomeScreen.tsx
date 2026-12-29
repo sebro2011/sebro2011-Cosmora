@@ -22,6 +22,7 @@ import { ArrowRight, ChevronDown, Sparkles, Globe2, Rocket, Orbit, Earth } from 
 import { useTranslation } from 'react-i18next';
 import { useBodyScrollLock, useFocusTrap } from '../app/hooks';
 import { WelcomeIntro } from './WelcomeIntro';
+import { GlassLens } from '../ui/glass/GlassLens';
 import { CosmoraMark } from '../ui/CosmoraMark';
 import { LANGUAGES, selectLanguage } from '../ui/languages';
 import type { TabId } from '../ui/navigation';
@@ -144,6 +145,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ lang, onDismiss, o
             >
               {LANGUAGES.map(({ code, native }) => <option key={code} value={code}>{native}</option>)}
             </select>
+            <GlassLens paused={introducing || departing} />
           </label>
           </div>
         </header>
@@ -177,6 +179,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ lang, onDismiss, o
             <button type="button" onClick={() => openTopic('earth')}><Earth aria-hidden="true" />{t('welcomeEarth')}</button>
             <button type="button" onClick={() => openTopic('missions')}><Rocket aria-hidden="true" />{t('welcomeMissions')}</button>
             <button type="button" onClick={() => openTopic('exoplanets')}><Orbit aria-hidden="true" />{t('welcomeDeepSpace')}</button>
+            <GlassLens paused={introducing || departing} />
           </div>
           <div className="welcome-screen__footer-meta"><span>{t('welcomeArtwork')}</span><span>{APP_VERSION_LABEL}</span></div>
         </footer>

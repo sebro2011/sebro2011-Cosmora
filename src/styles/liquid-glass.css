@@ -518,3 +518,44 @@
   :is(.welcome-screen__content, .welcome-screen__topics, .welcome-screen__language,
       .cosmora-header__row, .surface-highlight, .lg-specular, .nova-card)::after { display: none; }
 }
+
+/* Optical controls only. The layer stays behind content, never clips a
+   dropdown, and contributes no size, focus target or pointer interception. */
+.lg-optics {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.lg-optics > svg[aria-hidden='true'] { position: absolute; width: 0; height: 0; }
+.lg-optics > canvas { width: 100%; height: 100%; border-radius: inherit; }
+.lg-optics > canvas[hidden] { display: none; }
+
+:root { --lg-blur-lens: 4px; }
+:root :is([data-glass='balanced'], [data-glass='ultra']) {
+  -webkit-backdrop-filter: blur(var(--lg-blur-lens)) saturate(var(--lg-saturate-md));
+  backdrop-filter: blur(var(--lg-blur-lens)) saturate(var(--lg-saturate-md)) var(--lg-lens);
+}
+:root [data-glass='lite'], :root .nova-app .nova-mobile-bar {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root .nova-app :is(.nova-topbar[data-glass='lite'], .nova-mobile-bar) { background-color: var(--color-ws-surface); }
+:root body [data-glass='solid'], :root[data-nova-contrast='high'] .nova-app .nova-mobile-bar {
+  background: var(--lg-bg-solid);
+  border-color: var(--lg-border-strong);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root [data-glass='solid']::after, :root[data-nova-contrast='high'] .nova-mobile-bar::after { display: none; }
+
+/* Keep the device label inside its keyboard target in the workspace bar. */
+.nova-topbar .nova-icon-btn:has(> span + span) {
+  width: auto;
+  display: inline-flex;
+  gap: .375rem;
+  padding-inline: .375rem;
+  white-space: nowrap;
+}

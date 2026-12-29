@@ -1,0 +1,49 @@
+/* Optical finishes for the Explore route. Keep the tint independent of
+   filter support and confine the brightest reflections to the rim. */
+.explore-space {
+  --lg-bevel:
+    linear-gradient(178deg, #f7fcff2b, transparent 30%, transparent 68%, #a5d6ff14),
+    linear-gradient(111deg, #c4ecff1c, transparent 24%, transparent 75%, #c4bfff14);
+  --lg-depth:
+    inset 0 1px 1px #f4fcff73, inset 0 -2px 3px #b1d4ff30,
+    inset 3px 1px 6px #cdeaff14, inset -3px 0 6px #ddddff14,
+    0 10px 30px -10px #01082188, 0 2px 6px #01071c33;
+}
+.explore-space :is(.cosmora-header__row, .welcome-screen__topics, .welcome-screen__language, .cosmora-dock) {
+  background: var(--lg-bevel), rgb(8 18 43 / 71%);
+  border-color: #dfedff47;
+  box-shadow: var(--lg-depth);
+}
+.explore-space :is([data-glass='lite'], .cosmora-dock) {
+  background-color: rgb(9 20 43 / 94%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.explore-space .welcome-screen__alternative {
+  background: linear-gradient(157deg, #fff, #ccf0ff 48%, #b6caff);
+  box-shadow: inset 0 1px 2px #fff, inset 0 -2px 3px #527ed153, 0 5px 22px #4b96e533;
+}
+.explore-space .welcome-screen__alternative:hover { background: #e1f6ff; }
+.explore-space .world-copy__actions .lg-btn:not(.lg-btn--primary) {
+  background: var(--lg-bevel), var(--lg-bg-inset);
+  box-shadow: var(--lg-depth);
+}
+.explore-space :is([data-glass], .cosmora-dock) :focus-visible,
+.explore-space .welcome-screen__alternative:focus-visible {
+  outline: 2px solid var(--lg-border-focus);
+  outline-offset: 2px;
+}
+:root[data-nova-contrast='high'] .explore-space { --lg-depth: none; --lg-bevel: linear-gradient(var(--lg-bg-solid),var(--lg-bg-solid)); }
+:root[data-nova-contrast='high'] .cosmora-dock::after { display: none; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .explore-space :is(.cosmora-dock, .world-copy__actions .lg-btn:not(.lg-btn--primary)) {
+    background: var(--lg-bg-solid);
+    border-color: var(--lg-border-strong);
+    box-shadow: none;
+  }
+  .explore-space .cosmora-dock::after, .lg-optics { display: none; }
+}
+@media (forced-colors: active) {
+  :root .explore-space :is([data-glass], .cosmora-dock) { border-color: CanvasText; }
+  .explore-space :is([data-glass], .cosmora-dock) :focus-visible { outline-color: Highlight; }
+}

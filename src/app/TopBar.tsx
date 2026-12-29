@@ -12,6 +12,7 @@ import { useTheme, type ThemePreference } from './theme';
 import LanguageMenu from './LanguageMenu';
 import AccountMenu from '../auth/AccountMenu';
 import AmbientSoundscapeControl from '../components/AmbientSoundscapeControl';
+import { GlassLens } from '../ui/glass/GlassLens';
 import DeviceBadge from '../auth/DeviceBadge';
 
 interface TopBarProps {
@@ -123,6 +124,7 @@ export default function TopBar({
       <AmbientSoundscapeControl lang={i18n.language === 'si' ? 'si' : i18n.language === 'ta' ? 'ta' : 'en'} />
       <ThemeButton />
       <LanguageMenu compact={isMobile} />
+      <GlassLens pill={false} />
     </header>
   );
 }

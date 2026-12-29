@@ -11,6 +11,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { baseQuality, displacement, frameBudget, MAP_HEIGHT, MAP_WIDTH } from '../src/ui/glass/optics.ts';
+import { GlassLens } from '../src/ui/glass/GlassLens.tsx';
+import { onPerformanceMode, readSavedUserMode, saveUserMode } from '../src/hooks/performanceMode.ts';
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
   url: 'https://cosmora.local/',
@@ -153,4 +156,58 @@ test('GlassModal enforces dialog ARIA semantics, locks body scroll, closes on Es
 
   unmount();
   assert.equal(document.body.style.overflow, '', 'body scroll lock must restore on unmount');
+});
+
+test('glass respects accessibility, Eco, hardware limits and missing SVG before any GPU work', () => {
+  const desktop = { opaque: false, reducedMotion: false, constrained: false, svgBackdrop: true, cores: 4, memoryGB: 8 };
+  assert.equal(baseQuality(desktop), 'balanced');
+  for (const flags of [{ reducedMotion: true }, { constrained: true }, { svgBackdrop: false }, { cores: 2 }, { memoryGB: 2 }]) {
+    assert.equal(baseQuality({ ...desktop, ...flags }), 'lite');
+    assert.equal(baseQuality({ ...desktop, ...flags, opaque: true }), 'solid');
+  }
+});
+
+test('the displacement field is neutral inside, curved at capsule corners and strictly bounded', () => {
+  for (const pill of [true, false]) {
+    const { w, h, pixels } = displacement(240, 60, pill);
+    const rg = (x, y) => [...pixels.slice(4 * (y * w + x), 4 * (y * w + x) + 2)];
+    assert.deepEqual(rg(w / 2, h / 2), [128, 128]);
+    // An even raster straddles the horizontal axis. The two samples
+    // on a round cap have opposite vertical components.
+    const [red, green] = rg(0, h / 2);
+    assert.ok(red >= 250);
+    assert.deepEqual(rg(0, h / 2 - 1), [red, 256 - green]);
+    assert.deepEqual(rg(w - 1, h / 2), [256 - red, green]);
+    assert.ok(rg(w / 2, 0)[1] >= 250);
+    assert.ok(rg(w / 2, h - 1)[1] <= 6);
+    assert.equal(rg(1, 1).every(value => value > 128), pill);
+  }
+  const large = displacement(8192, 4320, true);
+  assert.equal(large.pixels.byteLength, MAP_WIDTH * MAP_HEIGHT * 4);
+});
+
+test('glass downgrades under sustained frame pressure but ignores isolated stalls', () => {
+  const exceeded = frameBudget();
+  for (const wait of [68, 9, 12, 7, 90, 8, 12, 52, 48, 42, 49]) assert.equal(exceeded(wait), false);
+  assert.equal(exceeded(45), true);
+});
+
+test('same-tab Eco preferences reach lenses and unsubscribe cleanly', () => {
+  const modes = [];
+  const off = onPerformanceMode(value => modes.push(value));
+  saveUserMode('optimized');
+  assert.equal(readSavedUserMode(), 'optimized');
+  off();
+  saveUserMode('auto');
+  assert.deepEqual(modes, ['optimized']);
+});
+
+test('two decorative lenses have private filters and no keyboard or canvas footprint without browser support', () => {
+  const { container, unmount } = render(React.createElement('header', null,
+    React.createElement(GlassLens), React.createElement(GlassLens, { glint: true })));
+  const filters = [...container.querySelectorAll('filter')];
+  assert.equal(new Set(filters.map(node => node.id)).size, 2);
+  assert.equal(container.querySelectorAll('[aria-hidden=true] svg[focusable=false]').length, 2);
+  assert.equal(container.querySelector('canvas, [tabindex]'), null);
+  unmount();
 });
