@@ -92,7 +92,7 @@ Programmatically verified across `supabase/cosmovision.sql` and all 8 non-rollba
 | --- | --- | --- | --- | --- |
 | `supabase/cosmovision.sql` | 4 | 4 | 0 | **PASS** |
 | `20261105_nova_workspace.sql` | 9 | 9 | 0 | **PASS** |
-| `20261105_nova_workspace_storage.sql` | 0 (`storage.objects` RLS enabled) | — | 0 | **PASS** |
+| `20261109000000_nova_workspace_storage.sql` | 0 (`storage.objects` RLS enabled) | — | 0 | **PASS** |
 | `20261106_nova_search.sql` | 0 | — | 0 | **PASS** |
 | `20261107_nova_knowledge_rag.sql` | 1 | 1 | 0 | **PASS** |
 | `20261108_nova_life.sql` | 13 | 13 | 0 | **PASS** |

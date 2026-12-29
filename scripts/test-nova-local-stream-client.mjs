@@ -58,3 +58,26 @@ test('NASA search metadata is preserved safely without making uncited results lo
     assert.match(output, /created 2020-05-01/); assert.match(output, /published 2025-01-02/); assert.match(output, /science.nasa.gov/); assert.match(output, /stale/); assert.doesNotMatch(output, /evil/);
   } finally { globalThis.fetch = original; }
 });
+
+test('SSE preserves multilingual text and CRLF boundaries split across single-byte chunks', async (t) => {
+  const bytes = new TextEncoder().encode('event:delta\r\ndata:{"delta":"සඳ"}\r\n\r\nevent:result\r\ndata:{"status":200,"body":{"text":"සඳ நிலா"}}\r\n\r\n');
+  const chunks = [];
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) {
+      for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    },
+  }), { headers: { 'content-type': 'text/event-stream' } }));
+  const result = await sendChat({ provider: 'local', lang: 'si', messages: [{ role: 'user', content: 'සඳ' }], onDelta: (delta) => chunks.push(delta) });
+  assert.deepEqual(chunks, ['සඳ']);
+  assert.equal(result.reply.text, 'සඳ நிலா');
+});
+
+test('malformed JSON responses fail safely and retain HTTP rate limits', async (t) => {
+  const responses = [Response.json(null), Response.json({ text: '  ' }), new Response('<html/>', { status: 429 })];
+  t.mock.method(globalThis, 'fetch', async () => responses.shift());
+  for (const code of ['EMPTY_PROVIDER_RESPONSE', 'EMPTY_PROVIDER_RESPONSE', 'RATE_LIMITED']) {
+    const result = await sendChat({ provider: 'local', lang: 'en', messages: [{ role: 'user', content: 'hi' }] });
+    assert.deepEqual(result, { ok: false, code });
+  }
+});

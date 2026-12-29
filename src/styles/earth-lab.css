@@ -329,7 +329,8 @@
 
 /* A plain-language starting point; advanced tools remain available below. */
 .earth-guide-intro { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 1.25rem; padding: clamp(1.25rem, 3vw, 2rem); }
-.earth-guide-copy { max-width: 42rem; min-width: 0; }
+.earth-lab-shell .earth-glass-panel { min-width: 0; overflow-wrap: anywhere; }
+.earth-guide-copy { max-width: 42rem; min-width: 0; overflow-wrap: anywhere; }
 .earth-guide-eyebrow { display: flex; align-items: center; gap: .5rem; color: var(--color-atmo-soft); font-size: .72rem; font-weight: 700; letter-spacing: .06em; }
 .earth-guide-copy h3 { margin-top: .6rem; color: var(--color-ink); font-size: clamp(1.45rem, 2.4vw, 2rem); line-height: 1.25; font-weight: 700; letter-spacing: -.025em; }
 .earth-guide-copy > p:last-child { margin-top: .6rem; color: var(--color-ink-2); font-size: .9rem; line-height: 1.7; }

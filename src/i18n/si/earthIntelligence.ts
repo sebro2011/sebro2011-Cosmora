@@ -290,6 +290,10 @@ export const earthIntelligenceSi: EarthIntelligenceStrings = {
   earthGlobeSunReadout: 'හිරු ඉහළින් {{lat}} · 12:00 UTC',
   earthGlobeAriaLabel: '{{title}} සඳහා {{date}} දින අන්තර්ක්‍රියාකාරී 3D ගෝලය',
 
+  earthSriLankaPlaceCount: 'දිවයිනේ දිස්ත්‍රික්ක, වනාන්තර හා වෙරළ ආශ්‍රිත ස්ථාන {{count}}ක්',
+  earthFirmsIntro: 'තෝරාගත් දිනයට අදාළ NASA FIRMS චන්ද්‍රිකා නිරීක්ෂණ',
+  earthFirmsLoading: 'NASA FIRMS නිරීක්ෂණ ලබාගනිමින්…',
+  earthFirmsUnavailable: 'මෙම දිනයට අදාළ NASA FIRMS නිරීක්ෂණ ලබාගත නොහැක.',
   earthFirmsTitle: 'ගිනි තාප ලක්ෂ්‍ය හඳුනාගැනීම් (NASA FIRMS)',
   earthFirmsNotConfigured:
     'තාප ලක්ෂ්‍ය ගණන් ලබා ගත නොහැක: මෙම වින්‍යාසයේ NASA FIRMS MAP_KEY නොමැත. මෙම විද්‍යාගාරය ගණන් ඇස්තමේන්තු නොකරයි.',

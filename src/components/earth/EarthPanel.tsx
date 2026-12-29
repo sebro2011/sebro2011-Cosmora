@@ -8,6 +8,7 @@
  */
 
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Info, RefreshCw } from 'lucide-react';
 import type { DataStatus } from '../../lib/earth/types';
 import { DataStateBadge, cx, type DataState } from '../../ui/primitives';
@@ -55,22 +56,23 @@ export function SectionHeading({
         </h3>
         {subtitle ? <p className="mt-1.5 max-w-2xl text-[11.5px] leading-relaxed text-ink-3">{subtitle}</p> : null}
       </div>
-      {badge ? <div className="flex shrink-0 flex-wrap items-center gap-2">{badge}</div> : null}
+      {badge ? <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 [overflow-wrap:anywhere]">{badge}</div> : null}
     </div>
   );
 }
 
 const STATUS_MAP: Record<DataStatus, { state: DataState; label: string }> = {
-  live: { state: 'live', label: 'Live' },
-  cached: { state: 'cached', label: 'Cached' },
-  derived: { state: 'derived', label: 'Derived' },
-  unavailable: { state: 'unavailable', label: 'Unavailable' },
-  'not-configured': { state: 'static', label: 'Not configured' }
+  live: { state: 'live', label: 'earthStatusLive' },
+  cached: { state: 'cached', label: 'earthStatusCached' },
+  derived: { state: 'derived', label: 'earthStatusDerived' },
+  unavailable: { state: 'unavailable', label: 'earthStatusUnavailable' },
+  'not-configured': { state: 'static', label: 'earthStatusNotConfigured' }
 };
 
 export function StatusBadge({ status, note }: { status: DataStatus; note?: string }) {
+  const { t } = useTranslation();
   const mapped = STATUS_MAP[status] || STATUS_MAP.unavailable;
-  return <DataStateBadge state={mapped.state} label={mapped.label} detail={note} />;
+  return <DataStateBadge state={mapped.state} label={t(mapped.label)} detail={note} />;
 }
 
 export function Pill({

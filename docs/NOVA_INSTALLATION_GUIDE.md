@@ -49,15 +49,22 @@ table and its triggers; benchmark cases are seeded on first use of the benchmark
 service). Set `NOVA_LIFE_DB=/absolute/path.sqlite` to
 put it elsewhere — keep it outside the web root and out of version control.
 
-**Supabase (optional mirror).** Apply the migration in the Supabase SQL editor or
-with the CLI:
+**Supabase (optional mirror).** For the Life tables alone, review and apply
+`supabase/migrations/20261108_nova_life.sql` in the SQL editor. The CLI processes
+all pending migrations for the linked project. Compare its history and preview
+the proposed changes before applying them.
 
 ```bash
-supabase db push        # or paste supabase/migrations/20261108_nova_life.sql
+supabase migration list
+supabase db push --dry-run
 ```
 
+Earlier copies used version `20261105` for both workspace and storage. The storage
+migration now uses `20261109000000`. Check which objects already exist if the
+project used the older files. Never include `supabase/rollback/` in a deploy.
+
 It creates 13 `life_*` tables with RLS enabled and four policies each, scoped to
-`auth.uid()`. The rollback is `supabase/migrations/20261108_nova_life_rollback.sql`
+`auth.uid()`. The rollback is `supabase/rollback/20261108_nova_life_rollback.sql`
 — it drops only `life_*` tables and leaves the workspace tables intact.
 
 Check the migration without a database server:

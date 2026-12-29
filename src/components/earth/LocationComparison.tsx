@@ -179,16 +179,12 @@ export default function LocationComparison({
   const [customLat, setCustomLat] = useState('');
   const [customLon, setCustomLon] = useState('');
 
+  const hasLocationDraft = Boolean(customName.trim() || customLat.trim() || customLon.trim());
   useEffect(() => {
-    if (customName.trim() || customLat.trim() || customLon.trim()) {
-      registerUnsavedDraft('earth-lab');
-    } else {
-      clearUnsavedDraft('earth-lab');
-    }
-    return () => {
-      clearUnsavedDraft('earth-lab');
-    };
-  }, [customName, customLat, customLon]);
+    if (!hasLocationDraft) return;
+    registerUnsavedDraft('earth-lab');
+    return () => clearUnsavedDraft('earth-lab');
+  }, [hasLocationDraft]);
   const [hasInputErr, setHasInputErr] = useState(false);
   const [invalidFields, setInvalidFields] = useState<{ lat: boolean; lon: boolean }>({
     lat: false,

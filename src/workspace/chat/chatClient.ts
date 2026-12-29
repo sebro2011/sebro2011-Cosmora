@@ -109,6 +109,8 @@ const KNOWN_CODES = new Set<string>([
   'INVALID_LANGUAGE',
   'INVALID_THINKING',
   'INVALID_NASA_QUERY',
+  'INVALID_EVIDENCE',
+  'INVALID_RESEARCH_QUERY',
   'EMPTY_PROVIDER_RESPONSE',
   'INVALID_PROVIDER_RESPONSE',
   'PROVIDER_ERROR',
@@ -125,7 +127,8 @@ const KNOWN_CODES = new Set<string>([
 export function normaliseErrorCode(code: unknown, status?: number): ChatErrorCode {
   if (typeof code === 'string' && KNOWN_CODES.has(code)) {
     if (code === 'INVALID_MESSAGES' || code === 'INVALID_CONTENT' || code === 'INVALID_ROLE'
-      || code === 'INVALID_PROVIDER' || code === 'INVALID_LANGUAGE' || code === 'INVALID_NASA_QUERY') {
+      || code === 'INVALID_PROVIDER' || code === 'INVALID_LANGUAGE' || code === 'INVALID_NASA_QUERY'
+      || code === 'INVALID_EVIDENCE' || code === 'INVALID_RESEARCH_QUERY') {
       return 'INVALID_REQUEST';
     }
     if (code === 'INVALID_THINKING') return 'INVALID_THINKING';
@@ -141,6 +144,7 @@ export function normaliseErrorCode(code: unknown, status?: number): ChatErrorCod
     return code as ChatErrorCode;
   }
   // A 429 without a code came from our own limiter, not from a provider.
+  if (status === 401) return 'AUTH_REQUIRED';
   if (status === 429) return 'RATE_LIMITED';
   if (status === 413) return 'MESSAGE_TOO_LARGE';
   if (status === 504) return 'AI_TIMEOUT';
@@ -256,19 +260,21 @@ export async function sendChat({
       let completed = false;
       let receivedBytes = 0;
       try {
-        while (true) {
+        while (!completed) {
           const chunk = await reader.read();
+          if (signal?.aborted) throw new Error('aborted');
           if (chunk.done) break;
           receivedBytes += chunk.value.byteLength;
           if (receivedBytes > 250_000) throw new Error('stream exceeded limit');
-          buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, '\n');
-          if (buffer.length > 100_000) throw new Error('stream frame too large');
+          // The CR and LF of an event boundary can arrive in separate chunks.
+          buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n/g, '\n');
           let end: number;
           while ((end = buffer.indexOf('\n\n')) !== -1) {
+            if (end > 100_000) throw new Error('stream frame too large');
             const frame = buffer.slice(0, end);
             buffer = buffer.slice(end + 2);
-            const event = frame.match(/^event: ([^\n]+)$/m)?.[1];
-            const json = frame.match(/^data: (.+)$/m)?.[1];
+            const event = frame.match(/^event: ?([^\n]+)$/m)?.[1];
+            const json = frame.match(/^data: ?(.+)$/m)?.[1];
             if (!json) continue;
             const data = JSON.parse(json) as Record<string, unknown>;
             if (event === 'delta' && typeof data.delta === 'string') onDelta?.(data.delta);
@@ -276,8 +282,11 @@ export async function sendChat({
               status = data.status;
               body = data.body as Record<string, unknown>;
               completed = true;
+              void reader.cancel().catch(() => {});
+              break;
             }
           }
+          if (!completed && buffer.length > 100_000) throw new Error('stream frame too large');
         }
         if (!completed) throw new Error('stream ended without a result');
       } catch (error) {
@@ -287,12 +296,19 @@ export async function sendChat({
         reader.releaseLock();
       }
     } else {
-      body = (await response.json()) as Record<string, unknown>;
+      const payload = await response.json();
+      if (payload && typeof payload === 'object' && !Array.isArray(payload)) body = payload;
     }
   } catch {
-    return { ok: false, code: signal?.aborted ? 'ABORTED' : 'NETWORK' };
+    if (signal?.aborted) return { ok: false, code: 'ABORTED' };
+    const code = normaliseErrorCode(undefined, status);
+    return { ok: false, code: code === 'UNKNOWN' ? 'NETWORK' : code };
   }
 
+  if (signal?.aborted) return { ok: false, code: 'ABORTED' };
+  if (status >= 200 && status < 300 && !body.code && (typeof body.text !== 'string' || !body.text.trim())) {
+    return { ok: false, code: 'EMPTY_PROVIDER_RESPONSE' };
+  }
   if (status < 200 || status >= 300 || typeof body.text !== 'string') {
     const upstreamStatus = Number(body.upstreamStatus);
     return {

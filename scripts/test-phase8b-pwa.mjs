@@ -14,6 +14,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import {
   AUTO_UPDATE_STORAGE_KEY,
+  activateWaitingWorkerForChunkFailure,
   applyPendingPwaUpdate,
   clearUnsavedDraft,
   dismissPwaUpdateBanner,
@@ -54,7 +55,7 @@ test('P8B-1: single authoritative SW registration (registerSW.js only) and promp
   assert.match(mainSrc, /attachPwaLifecycle\(\)/, 'main.tsx attaches passive PWA lifecycle observer');
 });
 
-test('P8B-2: draft-safe update lifecycle — never auto-applies with unsaved drafts; auto-applies when the last draft clears', () => {
+test('P8B-2: draft-safe update lifecycle — never auto-applies with unsaved drafts; auto-applies when the last draft clears', async () => {
   resetPwaLifecycleForTests();
 
   // Register active unsaved drafts across NOVA Chat, Forge, and Earth Lab
@@ -69,6 +70,7 @@ test('P8B-2: draft-safe update lifecycle — never auto-applies with unsaved dra
 
   // Detecting a waiting worker WITH drafts open NEVER auto-approves or posts SKIP_WAITING
   notifyWaitingWorker(fakeWorker);
+  assert.equal(await activateWaitingWorkerForChunkFailure(), false, 'chunk recovery must preserve drafts');
   assert.equal(getPwaLifecycleState().updateAvailable, true);
   assert.equal(isUpdateReloadApproved(), false);
   assert.equal(posted.length, 0, 'waiting worker must not receive SKIP_WAITING while drafts are open');
@@ -95,7 +97,7 @@ test('P8B-2: draft-safe update lifecycle — never auto-applies with unsaved dra
   resetPwaLifecycleForTests();
 });
 
-test('P8B-6: auto-update opt-out is honoured, and re-enabling re-arms a pending update', () => {
+test('P8B-6: auto-update opt-out is honoured, and re-enabling re-arms a pending update', async () => {
   const storage = {
     _m: new Map(),
     getItem(key) { return this._m.has(key) ? this._m.get(key) : null; },
@@ -111,6 +113,7 @@ test('P8B-6: auto-update opt-out is honoured, and re-enabling re-arms a pending 
     const posted = [];
     const worker = { postMessage: (msg) => posted.push(msg) };
     notifyWaitingWorker(worker);
+    assert.equal(await activateWaitingWorkerForChunkFailure(), false, 'chunk recovery respects opt-out');
     assert.equal(getPwaLifecycleState().updateAvailable, true);
     assert.equal(posted.length, 0, 'opt-out must block automatic activation');
     assert.equal(isUpdateReloadApproved(), false);

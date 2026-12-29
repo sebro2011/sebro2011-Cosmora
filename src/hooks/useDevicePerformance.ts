@@ -30,6 +30,7 @@ export interface DeviceSpecs {
 }
 
 export interface UseDevicePerformanceReturn extends DeviceSpecs {
+  hardwareReady: boolean;
   isOptimizedModeActive: boolean;
   gpuTier: GpuTier;
   qualityProfile: Readonly<QualityProfile>;
@@ -312,6 +313,7 @@ export function useDevicePerformance(): UseDevicePerformanceReturn {
     isSoftwareWebGL: hardware.isSoftwareWebGL,
     reason: classification.reason,
     isOptimizedModeActive,
+    hardwareReady: hardware.detected,
     gpuTier: classification.tier,
     qualityProfile: classification.profile,
     userMode,

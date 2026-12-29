@@ -7,7 +7,7 @@
 -- check the folder rather than relying on object metadata (which a client can
 -- influence). No public access, no signed-URL shortcuts in policies.
 --
--- Rollback: supabase/migrations/20261105_nova_workspace_rollback.sql removes
+-- Rollback: supabase/rollback/20261105_nova_workspace_rollback.sql removes
 -- the policies; the bucket itself is emptied by the owner in the dashboard.
 -- =============================================================================
 

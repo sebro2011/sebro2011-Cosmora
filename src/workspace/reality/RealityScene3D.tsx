@@ -206,7 +206,7 @@ function PositionTable({ frame }: { frame: SceneFrame }) {
     (bodyNameKey(id) ? t(bodyNameKey(id)!) : id.charAt(0).toUpperCase() + id.slice(1));
   const day = frame.time_days.toFixed(2);
   return (
-    <details className="mt-2 text-[12px] text-ws-text-2">
+    <details className="mt-2 max-w-full overflow-x-auto text-[12px] text-ws-text-2">
       <summary className="cursor-pointer select-none text-ws-text-2 underline-offset-2 hover:underline">
         {t('rl3DTableSummary', { day })}
       </summary>
@@ -237,11 +237,30 @@ function PositionTable({ frame }: { frame: SceneFrame }) {
 
 export default function RealityScene3D({ run, cursor }: { run: RunResult; cursor: number }) {
   const { t } = useTranslation();
-  const { supportsWebGL } = useDevicePerformance();
+  const { supportsWebGL, hardwareReady, qualityProfile } = useDevicePerformance();
+  const viewport = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!hardwareReady || !supportsWebGL || !viewport.current) return;
+    let inView = typeof IntersectionObserver === 'undefined';
+    const update = () => setVisible(inView && !document.hidden);
+    const observer = inView ? null : new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      update();
+    });
+    observer?.observe(viewport.current);
+    document.addEventListener('visibilitychange', update);
+    update();
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [hardwareReady, supportsWebGL]);
   const reducedMotion = useReducedMotion() ?? false;
   const frame = useMemo(() => sceneFrame(run, Math.min(Math.max(0, cursor), run.positions_m.length - 1)), [run, cursor]);
   const bridge = useRef<OrbitKeyboard | null>(null);
 
+  if (!hardwareReady) return <p role="status">{t('rlLoading3D')}</p>;
   if (!supportsWebGL) {
     return (
       <div className="mt-4">
@@ -270,7 +289,7 @@ export default function RealityScene3D({ run, cursor }: { run: RunResult; cursor
           {t('rl3DResetView')}
         </button>
       </div>
-      <div className="h-[360px] w-full overflow-hidden rounded-md border border-ws-text-3/20 bg-black/40">
+      <div ref={viewport} className="h-[360px] w-full overflow-hidden rounded-md border border-ws-text-3/20 bg-black/40">
         <Suspense fallback={<p className="p-4 text-[12px] text-ws-text-3">{t('rlLoading3D')}</p>}>
           <ErrorBoundary
             name="RealityScene3DCanvas"
@@ -281,13 +300,13 @@ export default function RealityScene3D({ run, cursor }: { run: RunResult; cursor
             }
           >
             <Canvas
-            camera={{ position: [0, -7, 5], fov: 45, near: 0.01, far: 200 }}
-            dpr={[1, 1.5]}
-            frameloop={reducedMotion ? 'demand' : 'always'}
-            aria-label={t('rl3DAria', { day: frame.time_days.toFixed(2) })}
-            role="img"
-          >
-            <Scene frame={frame} reducedMotion={reducedMotion} bridge={bridge} />
+              camera={{ position: [0, -7, 5], fov: 45, near: 0.01, far: 200 }}
+              dpr={[1, Math.min(1.5, qualityProfile.dpr[1])]}
+              frameloop={reducedMotion || !visible ? 'demand' : 'always'}
+              aria-label={t('rl3DAria', { day: frame.time_days.toFixed(2) })}
+              role="img"
+            >
+              <Scene frame={frame} reducedMotion={reducedMotion || !visible} bridge={bridge} />
             </Canvas>
           </ErrorBoundary>
         </Suspense>

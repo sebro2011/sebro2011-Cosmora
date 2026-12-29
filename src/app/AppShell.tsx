@@ -35,7 +35,6 @@ function titleFor(route: AppRoute, t: (key: string) => string, lang: SupportedLa
 export default function AppShell({ route, children }: { route: AppRoute; children: ReactNode }) {
   const { t, i18n } = useTranslation();
   const lang = ((i18n.language || 'en').slice(0, 2) as SupportedLanguage) || 'en';
-  const isMobile = !useMediaQuery('(min-width: 768px)');
   /**
    * The fixed mobile bar is hidden from 1024px up (`lg:hidden`), NOT from 768px.
    * Between those widths — a portrait Android tablet — the bar is on screen, so
@@ -45,12 +44,16 @@ export default function AppShell({ route, children }: { route: AppRoute; childre
   const hasMobileBar = !useMediaQuery('(min-width: 1024px)');
   // Below 1024px the sidebar is an icon rail, so the drawer is the only way to
   // read the destination labels.
-  const showMenuButton = !useMediaQuery('(min-width: 1024px)');
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsedPreference);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   const lastPath = useRef(route.path);
+
+  // The desktop breakpoint hides the drawer. Release its focus and scroll locks too.
+  useEffect(() => {
+    if (!hasMobileBar) setDrawerOpen(false);
+  }, [hasMobileBar]);
 
   const toggleCollapsed = useCallback(() => {
     setCollapsed((value) => {
@@ -79,6 +82,7 @@ export default function AppShell({ route, children }: { route: AppRoute; childre
 
       if (meta && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        setDrawerOpen(false);
         setPaletteOpen(true);
         return;
       }
@@ -89,6 +93,7 @@ export default function AppShell({ route, children }: { route: AppRoute; childre
       }
       if (!typing && event.key === '/' && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
+        setDrawerOpen(false);
         setPaletteOpen(true);
       }
     };
@@ -130,8 +135,7 @@ export default function AppShell({ route, children }: { route: AppRoute; childre
           title={titleFor(route, t, lang)}
           onOpenMenu={() => setDrawerOpen(true)}
           onOpenSearch={() => setPaletteOpen(true)}
-          isMobile={isMobile}
-          showMenuButton={showMenuButton}
+          isMobile={hasMobileBar}
         />
 
         <main

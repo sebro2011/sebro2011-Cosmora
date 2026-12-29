@@ -63,6 +63,7 @@ function installDom({ providers = { auto: true, local: true, gemini: false, open
     let body;
     if (target.includes('/api/nova/diagnostics')) {
       globalThis.__diagCalls += 1;
+      globalThis.__diagTarget = target;
       body = diagnostics ?? {
         checkedAt: '2026-11-08T17:20:00.000Z',
         deployment: 'production · ec749df',
@@ -366,6 +367,7 @@ test('Re-check asks the server again', async () => {
       await new Promise((resolve) => setTimeout(resolve, 80));
     });
     assert.equal(globalThis.__diagCalls, 2);
+    assert.equal(globalThis.__diagTarget, '/api/nova/diagnostics');
     await app.unmount();
   } finally {
     dom.window.close();

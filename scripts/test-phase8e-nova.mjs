@@ -86,6 +86,7 @@ test('P8E-2: Strict Markdown URL allowlist accepts only https:, http:, mailto: a
 
 test('P8E-3: Cached-NASA offline grounding cites real UTC timestamps and never fabricates missing cache data', () => {
   const storeMap = new Map([
+    ['cosmora.nasa.cache.invalid', JSON.stringify({ title: 'Out of range', retrievedAt: 1e20 })],
     [
       'earth_intel_cache_v1:power:colombo',
       JSON.stringify({

@@ -14,7 +14,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
 const ALICE = '11111111-1111-4111-8111-111111111111';
@@ -29,7 +29,7 @@ const searchSql = await readFile(
   'utf8',
 );
 const storageSql = await readFile(
-  new URL('../supabase/migrations/20261105_nova_workspace_storage.sql', import.meta.url),
+  new URL('../supabase/migrations/20261109000000_nova_workspace_storage.sql', import.meta.url),
   'utf8',
 );
 const ragSql = await readFile(
@@ -88,6 +88,34 @@ const shimSql = `
   grant select, insert, update, delete on storage.objects to anon, authenticated;
   grant usage on schema public to anon, authenticated;
 `;
+
+test('forward migrations have unique versions and replay together with RLS enabled', async () => {
+  const directory = new URL('../supabase/migrations/', import.meta.url);
+  const files = (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort();
+  const versions = new Set();
+  for (const name of files) {
+    assert.match(name, /^\d+_.+\.sql$/);
+    assert.doesNotMatch(name, /rollback/i);
+    const [version] = name.split('_');
+    assert.ok(!versions.has(version), 'duplicate version in ' + name);
+    versions.add(version);
+  }
+  const db = new PGlite();
+  try {
+    await db.exec(shimSql);
+    for (const name of files) {
+      const sql = await readFile(new URL(name, directory), 'utf8');
+      await db.exec(sql).catch((error) => assert.fail(name + ' — ' + error.message));
+    }
+    const { rows } = await db.query("select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'");
+    for (const name of ['profiles', 'life_memories', 'community_posts', 'community_dm_messages', 'guardian_kv']) {
+      assert.ok(rows.some((row) => row.relname === name), 'missing table ' + name);
+    }
+    assert.deepEqual(rows.filter((row) => !row.relrowsecurity), []);
+  } finally {
+    await db.close();
+  }
+});
 
 async function freshDatabase() {
   const db = new PGlite();

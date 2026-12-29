@@ -30,7 +30,7 @@ import {
 import { SupportedLanguage, translations } from '../i18n/translations';
 import { useFavorites } from '../utils/favorites';
 import { fetchApod, translateSpaceContent } from '@/lib/nasaApi';
-import { httpsUrl, resolveApodPlayback } from '../lib/apodMedia';
+import { apodArchiveDay, httpsUrl, resolveApodPlayback } from '../lib/apodMedia';
 import { useBodyScrollLock, useEscape, useFocusTrap } from '../app/hooks';
 import { CustomApodDatePicker } from './CustomApodDatePicker';
 import APODStoryteller from './APODStoryteller.jsx';
@@ -78,7 +78,7 @@ export const ApodViewer: React.FC<ApodViewerProps> = React.memo(({ lang, onOpenE
   const legacy = translations[lang];
   const { isApodSaved, toggleSaveApod } = useFavorites();
 
-  const today = isoDay(new Date());
+  const today = apodArchiveDay();
   const [selectedDate, setSelectedDate] = useState(initialDate || today);
   const [apod, setApod] = useState<ApodData | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');

@@ -4,7 +4,7 @@
 -- DESTRUCTIVE. Drops the cloud mirror of the engine's records. The local SQLite
 -- database (server/life) is not touched by this file.
 --
---   supabase db execute --file supabase/migrations/20261108_nova_life_rollback.sql
+--   supabase db execute --file supabase/rollback/20261108_nova_life_rollback.sql
 -- =============================================================================
 
 drop table if exists public.life_benchmark_results cascade;

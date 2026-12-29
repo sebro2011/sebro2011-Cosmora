@@ -31,6 +31,8 @@ import {
   detectUnusualObservations,
   multiLocationCsv
 } from '../src/lib/earth/climateEngine.ts';
+import { cacheClear } from '../src/lib/earth/cache.ts';
+import { fetchCapabilities, fetchFirmsHotspots } from '../src/lib/earth/capabilities.ts';
 import { GIBS_LAYERS } from '../src/lib/earth/gibsCatalog.ts';
 import { getLayerLegend } from '../src/lib/earth/gibsLegends.ts';
 import { buildSeriesStats, daysInMonth, fetchPowerDataset } from '../src/lib/earth/power.ts';
@@ -46,6 +48,24 @@ import { createOpenSourceProvider, extractJson, normaliseAnswer } from '../serve
 import { createOrchestrator } from '../server/earth/providerOrchestrator.ts';
 import { earthRouter, __setAnalystOrchestratorForTests } from '../server/earthIntelligence.ts';
 import LocationComparison from '../src/components/earth/LocationComparison.tsx';
+
+test('a cancelled Earth probe never caches an outage and missing hotspot counts stay unknown', async (t) => {
+  cacheClear('capabilities');
+  t.after(() => cacheClear('capabilities'));
+  const controller = new AbortController();
+  const mock = t.mock.method(globalThis, 'fetch', async (_url, { signal }) => {
+    controller.abort();
+    throw signal.reason;
+  });
+  await assert.rejects(fetchCapabilities(controller.signal), { name: 'AbortError' });
+  mock.mock.mockImplementation(async () => Response.json({ capabilities: { firmsHotspots: true } }));
+  assert.equal((await fetchCapabilities()).firmsHotspots, true);
+  const area = { west: 79.4, south: 5.8, east: 82, north: 10 };
+  mock.mock.mockImplementation(async () => Response.json({ ok: true }));
+  assert.equal((await fetchFirmsHotspots(area)).ok, false);
+  mock.mock.mockImplementation(async () => Response.json({ ok: true, detectionCount: 0 }));
+  assert.equal((await fetchFirmsHotspots(area)).detectionCount, 0);
+});
 
 function makePowerDataset({
   placeLabel,

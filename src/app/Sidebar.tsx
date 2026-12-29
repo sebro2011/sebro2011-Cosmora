@@ -175,7 +175,7 @@ export default function Sidebar({ route, collapsed, onToggleCollapsed }: Sidebar
       aria-label={t('wsMainNavigation')}
     >
       <div className="nova-sidebar__brand">
-        <Link to="/" className="min-w-0 rounded-lg" aria-label="NOVA AI Space Science — Home">
+        <Link to="/" className="min-w-0 rounded-lg" aria-label={`NOVA AI Space Science — ${t('navHome')}`}>
           <NovaWordmark collapsed={collapsed} />
         </Link>
         {collapsed ? null : (

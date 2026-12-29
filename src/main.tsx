@@ -16,7 +16,7 @@ import { RouterProvider } from './app/router.tsx';
 import { AuthProvider } from './auth/AuthProvider.tsx';
 import App from './App.tsx';
 import { registerDevDiagnosticsHook } from './lib/diagnostics.ts';
-import { attachPwaLifecycle, isUpdateReloadApproved, activateWaitingWorkerForChunkFailure } from './lib/pwaUpdate.ts';
+import { canRecoverChunkFailure, attachPwaLifecycle, isUpdateReloadApproved, activateWaitingWorkerForChunkFailure } from './lib/pwaUpdate.ts';
 import './index.css';
 
 /* ------------------------------------------------------------------ *
@@ -53,11 +53,13 @@ if (typeof window !== 'undefined') {
     // current chunk hashes. Without this, the reload kept being answered by
     // the old cached index.html and the missing chunk failed again.
     const reloadOnceBounded = () => {
+      if (!canRecoverChunkFailure()) return;
       try {
         if (sessionStorage.getItem(PRELOAD_RELOAD_FLAG)) return;
         sessionStorage.setItem(PRELOAD_RELOAD_FLAG, '1');
       } catch {
-        // Storage unavailable (private mode): reload anyway.
+        // Without a persistent guard a missing chunk can cause a reload loop.
+        return;
       }
       window.location.reload();
     };

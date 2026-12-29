@@ -197,6 +197,7 @@ async function checkApodArchive(page, port, width) {
     await page.goto(`http://127.0.0.1:${port}/explore/apod`, { waitUntil: 'domcontentloaded' });
     const image = page.locator('[data-testid="apod-image"]');
     await image.waitFor({ state: 'visible' });
+    if (await image.getAttribute('alt') !== 'Test APOD') throw new Error('APOD fixture was not used');
     const trigger = page.getByRole('button', { name: 'Select NASA APOD date' });
     await trigger.click();
     const archive = page.getByRole('region', { name: 'NASA APOD Archive' });
@@ -253,12 +254,17 @@ async function checkWorkspaceHome(page, port, width) {
     const video = page.locator('.nova-ambient video');
     const control = page.locator('.nova-ambient__control');
     await video.waitFor({ state: 'attached' });
-    const initiallyPaused = await video.evaluate((element) => element.paused);
-    await control.click();
-    await page.waitForFunction((initial) => {
+    // Autoplay starts after attachment. Sampling before the first frame can
+    // mistake the transient paused state for the result of a user click.
+    const isPlaying = () => {
       const element = document.querySelector('.nova-ambient video');
-      return element && element.paused !== initial;
-    }, initiallyPaused);
+      return element && !element.paused && element.currentTime > 0;
+    };
+    await page.waitForFunction(isPlaying);
+    await control.click();
+    await page.waitForFunction(() => document.querySelector('.nova-ambient video')?.paused === true);
+    await control.click();
+    await page.waitForFunction(isPlaying);
     await page.locator('#nova-home-prompt').click();
   } finally {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -396,15 +402,20 @@ async function runSuite({ strict = false } = {}) {
         welcomeChecks.push({ width, status: 'FAIL', error: String(error) });
       }
     }
+    // page.route cannot intercept requests owned by an installed worker.
+    // Isolate only these deterministic APOD fixtures. Other routes use the PWA.
+    const archiveContext = await browser.newContext({ serviceWorkers: 'block' });
+    const archivePage = await archiveContext.newPage();
     for (const width of [320, 1280]) {
       try {
-        await checkApodArchive(page, port, width);
+        await checkApodArchive(archivePage, port, width);
         apodArchiveChecks.push({ width, status: 'PASS' });
       } catch (error) {
         failures += 1;
         apodArchiveChecks.push({ width, status: 'FAIL', error: String(error) });
       }
     }
+    await archiveContext.close();
     for (const width of [320, 1280]) {
       try {
         await checkWorkspaceHome(page, port, width);

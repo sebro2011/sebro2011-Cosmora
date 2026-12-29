@@ -218,6 +218,11 @@ export function requestPwaUpdateCheck(): void {
   }
 }
 
+export function canRecoverChunkFailure(): boolean {
+  return isAutoUpdateEnabled() && !hasUnsavedDrafts()
+    && (typeof navigator === 'undefined' || navigator.onLine !== false);
+}
+
 /**
  * Non-interactive counterpart to applyPendingPwaUpdate, used when a lazy chunk
  * fails to load because this tab is running a stale shell after a deployment.
@@ -228,6 +233,7 @@ export function requestPwaUpdateCheck(): void {
  * on the update banner's cached reference.
  */
 export async function activateWaitingWorkerForChunkFailure(): Promise<boolean> {
+  if (!canRecoverChunkFailure()) return false;
   if (waitingWorker) {
     return applyPendingPwaUpdate();
   }
@@ -235,7 +241,7 @@ export async function activateWaitingWorkerForChunkFailure(): Promise<boolean> {
   try {
     const sw = navigator.serviceWorker;
     const reg = await sw.getRegistration();
-    if (!reg?.waiting) return false;
+    if (!reg?.waiting || !canRecoverChunkFailure()) return false;
     waitingWorker = reg.waiting;
     return applyPendingPwaUpdate();
   } catch {

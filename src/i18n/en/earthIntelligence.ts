@@ -284,6 +284,10 @@ export const earthIntelligenceEn: EarthIntelligenceStrings = {
   earthGlobeSunReadout: 'Sun overhead {{lat}} · 12:00 UTC',
   earthGlobeAriaLabel: 'Interactive 3D globe of {{title}} for {{date}}',
 
+  earthSriLankaPlaceCount: '{{count}} locations across the island, districts, forests and coast',
+  earthFirmsIntro: 'NASA FIRMS satellite observations for the selected date',
+  earthFirmsLoading: 'Loading NASA FIRMS observations…',
+  earthFirmsUnavailable: 'NASA FIRMS observations are unavailable for this date.',
   earthFirmsTitle: 'Fire hotspot detections (NASA FIRMS)',
   earthFirmsNotConfigured:
     'Hotspot counts are not available: this deployment has no NASA FIRMS MAP_KEY configured. The Lab never estimates or invents hotspot counts.',

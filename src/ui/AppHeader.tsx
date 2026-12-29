@@ -249,7 +249,7 @@ export default function AppHeader({
               onClick={() => { setOpenGroup(null); setLangOpen((open) => !open); }}
               aria-expanded={langOpen}
               aria-haspopup="menu"
-              aria-label={`${t('navLanguage')}: ${current.native}`}
+              aria-label={`${current.script} · ${t('navLanguage')}: ${current.native}`}
               className="flex h-10 items-center gap-1.5 rounded-lg border border-line bg-surface/60 px-2.5 text-[12px] text-ink-2 transition-colors hover:border-line-strong hover:text-ink lg:h-9"
             >
               <Globe2 className="h-3.5 w-3.5" strokeWidth={1.7} />

@@ -48,8 +48,12 @@ const SUGGESTED_LAYERS = [
 export default function SriLankaWatch({ area, layer, date, compareDate, onSelectArea, onSelectLayer, onSetDate }: SriLankaWatchProps) {
   const { t } = useTranslation();
   const [capabilities, setCapabilities] = useState<EarthCapabilities | null>(null);
-  const [hotspots, setHotspots] = useState<FirmsHotspots | null>(null);
-  const [loadingHotspots, setLoadingHotspots] = useState(false);
+  const [observation, setObservation] = useState<{ date: string; data: FirmsHotspots } | null>(null);
+  const hotspots = observation?.date === date ? observation.data : null;
+  const loading = !capabilities || (capabilities.firmsHotspots && !hotspots);
+  const status = !capabilities?.serverReachable ? 'unavailable'
+    : !capabilities.firmsHotspots ? 'not-configured'
+    : hotspots?.ok ? 'live' : 'unavailable';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,21 +66,26 @@ export default function SriLankaWatch({ area, layer, date, compareDate, onSelect
   useEffect(() => {
     if (!capabilities?.firmsHotspots) return undefined;
     const controller = new AbortController();
-    setLoadingHotspots(true);
+    setObservation(null);
     fetchFirmsHotspots(
       { west: 79.4, south: 5.8, east: 82.0, north: 10.0, date, dayRange: 1, source: 'VIIRS_SNPP_NRT' },
       controller.signal
     )
-      .then((result) => setHotspots(result))
-      .catch(() => undefined)
-      .finally(() => setLoadingHotspots(false));
+      .then((data) => {
+        if (!controller.signal.aborted) setObservation({ date, data });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setObservation({ date, data: { ok: false } });
+      });
     return () => controller.abort();
   }, [capabilities?.firmsHotspots, date]);
 
   const sameDayLastYear = React.useMemo(() => {
     const parsed = new Date(`${date}T00:00:00Z`);
     if (Number.isNaN(parsed.getTime())) return null;
+    const month = parsed.getUTCMonth();
     parsed.setUTCFullYear(parsed.getUTCFullYear() - 1);
+    if (parsed.getUTCMonth() !== month) parsed.setUTCDate(0); // Feb 29 → Feb 28
     return parsed.toISOString().slice(0, 10);
   }, [date]);
 
@@ -93,7 +102,7 @@ export default function SriLankaWatch({ area, layer, date, compareDate, onSelect
       </Panel>
 
       <Panel className="space-y-3">
-        <SectionHeading icon={MapPin} title={t('earthSriLankaPlaces')} subtitle={`${SRI_LANKA_PLACES.length} curated locations (island, districts, forests, coast)`} />
+        <SectionHeading icon={MapPin} title={t('earthSriLankaPlaces')} subtitle={t('earthSriLankaPlaceCount', { count: SRI_LANKA_PLACES.length })} />
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {SRI_LANKA_PLACES.map((place) => {
             const active = Math.abs(place.latitude - area.latitude) < 0.02 && Math.abs(place.longitude - area.longitude) < 0.02;
@@ -198,25 +207,19 @@ export default function SriLankaWatch({ area, layer, date, compareDate, onSelect
         <SectionHeading
           icon={Flame}
           title={t('earthFirmsTitle')}
-          subtitle="NASA FIRMS area API — only queried when the deployment configures a MAP_KEY."
-          badge={
-            capabilities ? (
-              <StatusBadge status={capabilities.firmsHotspots ? 'live' : 'not-configured'} />
-            ) : (
-              <StatusBadge status="unavailable" />
-            )
-          }
+          subtitle={t('earthFirmsIntro')}
+          badge={loading ? null : <StatusBadge status={status} />}
         />
-        {!capabilities || !capabilities.firmsHotspots ? (
+        {loading ? (
+          <p role="status" className="text-xs text-ink-3">{t('earthFirmsLoading')}</p>
+        ) : status === 'not-configured' ? (
           <InfoNote tone="amber">
             {t('earthFirmsNotConfigured')}{' '}
             <a href="https://firms.modaps.eosdis.nasa.gov/api/area/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-atmo underline decoration-dotted">
               {t('earthFirmsDocs')} <ExternalLink className="h-3 w-3" />
             </a>
           </InfoNote>
-        ) : loadingHotspots ? (
-          <p className="text-xs text-ink-3">Querying NASA FIRMS…</p>
-        ) : hotspots && hotspots.ok ? (
+        ) : hotspots?.ok ? (
           <div className="space-y-2">
             <p className="text-sm text-white">{t('earthFirmsCount', { count: hotspots.detectionCount ?? 0 })}</p>
             <p className="text-xs text-ink-2">
@@ -249,7 +252,7 @@ export default function SriLankaWatch({ area, layer, date, compareDate, onSelect
             </div>
           </div>
         ) : (
-          <InfoNote tone="amber">{hotspots?.message || t('earthFirmsNotConfigured')}</InfoNote>
+          <InfoNote tone="amber">{t('earthFirmsUnavailable')}</InfoNote>
         )}
       </Panel>
     </div>

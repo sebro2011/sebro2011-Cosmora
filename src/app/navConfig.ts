@@ -208,7 +208,7 @@ export const ACCOUNT_NAV: WorkspaceNavItem[] = [
 ];
 
 /** The four-item mobile bar plus the drawer trigger. */
-export const MOBILE_NAV_IDS = ['home', 'chat', 'news', 'explore'] as const;
+export const MOBILE_NAV_IDS = ['workspace', 'chat', 'news', 'explore'] as const;
 
 export function findNavItem(id: string): WorkspaceNavItem | undefined {
   return [...WORKSPACE_NAV, EXPLORE_NAV, ...ACCOUNT_NAV].find((item) => item.id === id);

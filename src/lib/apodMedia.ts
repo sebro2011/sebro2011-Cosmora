@@ -16,6 +16,15 @@
  * a plain link, and never to a blank box.
  */
 
+// Keep the browser calendar on the same publication day as the APOD proxy.
+const archiveDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+export function apodArchiveDay(now = new Date()): string {
+  return archiveDate.format(now);
+}
+
 export type ApodPlaybackKind = 'image' | 'embed' | 'video' | 'link';
 
 export interface ApodPlaybackInput {

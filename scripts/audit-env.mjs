@@ -24,23 +24,20 @@ const SCAN_DIST = process.argv.includes('--dist');
 
 const SERVER_SOURCES = ['server.ts', 'vite.config.ts'];
 for (const dir of ['server', 'api']) {
-  const path = join(ROOT, dir);
-  if (!existsSync(path)) continue;
-  for (const entry of readdirSync(path)) {
-    if (!/\.(ts|js|mjs)$/.test(entry)) continue;
-    if (dir === 'api' && entry === 'index.js') continue; // generated bundle
-    SERVER_SOURCES.push(`${dir}/${entry}`);
+  if (!existsSync(dir)) continue;
+  for (const file of walk(dir)) {
+    if (file !== join('api', 'index.js')) SERVER_SOURCES.push(file);
   }
 }
 
-/** Browser code — anything here ships to the client and must never see a secret. */
+/** Include nested routes and adapters as well as top-level entry points. */
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) {
       if (['node_modules', 'dist', '.git'].includes(entry)) continue;
       walk(full, out);
-    } else if (/\.(ts|tsx|js|jsx)$/.test(entry)) {
+    } else if (/\.(ts|tsx|js|jsx|mjs)$/.test(entry)) {
       out.push(full);
     }
   }
@@ -124,7 +121,9 @@ function classify(name) {
 
 /* ------------------------------------------------- 2. browser-code scanning */
 
-const clientFiles = walk(join(ROOT, 'src'));
+const clientFiles = ['src', 'lib', 'components', 'public']
+  .filter(dir => existsSync(dir))
+  .flatMap(dir => walk(join(ROOT, dir)));
 const clientLeaks = new Set();
 for (const file of clientFiles) {
   const source = stripComments(read(file));
@@ -145,7 +144,7 @@ for (const file of clientFiles) {
   const VITE_BUILTIN = new Set(['DEV', 'PROD', 'MODE', 'BASE_URL', 'SSR']);
   for (const [, name] of source.matchAll(/import\.meta\.env\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
     if (VITE_BUILTIN.has(name)) continue;
-    if (BROWSER_EXPOSED.test(name) && documented.has(name)) continue;
+    if (BROWSER_EXPOSED.test(name) && documented.has(name) && (!SECRET.test(name) || PUBLIC_OK.test(name))) continue;
     clientLeaks.add(`${relative(ROOT, file)} reads import.meta.env.${name} (Vite inlines these)`);
   }
   for (const match of source.matchAll(/process\.env\.([A-Z0-9_]+)/g)) {
@@ -174,7 +173,7 @@ if (SCAN_DIST) {
     process.exit(2);
   }
   // Values of variables that exist in this process: the strongest possible check.
-  const setValues = [...usage.keys()]
+  const setValues = [...usage.keys()].filter(name => !['PATH', 'HOME'].includes(name))
     .map((name) => ({ name, value: (process.env[name] || '').trim() }))
     .filter((entry) => entry.value.length >= 12);
 

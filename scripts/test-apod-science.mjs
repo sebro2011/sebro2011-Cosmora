@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fetchScienceApod } from '../server/apodScience.ts';
+import { apodArchiveDay } from '../src/lib/apodMedia.ts';
 import { apodCache, currentApodDateEastern, previousApodDate } from '../server/nasaRoutes.ts';
 import { fetchApod, clearNasaApiCache } from '../lib/nasaApi.js';
 import express from 'express';
@@ -102,6 +103,10 @@ test('default /api/apod uses US Eastern APOD day and falls back one day as cache
   // 02:00 UTC on Nov 15 (07:30 in Colombo) is still Nov 14 21:00 in America/New_York.
   assert.equal(currentApodDateEastern(new Date('2026-11-15T02:00:00Z')), '2026-11-14');
   assert.equal(previousApodDate('2026-11-15'), '2026-11-14');
+  for (const instant of ['2026-01-01T02:00Z', '2026-01-01T05:00Z', '2026-07-01T03:59Z', '2026-07-01T04:00Z']) {
+    const now = new Date(instant);
+    assert.equal(apodArchiveDay(now), currentApodDateEastern(now));
+  }
 
   const original = globalThis.fetch;
   const app = express(); setupNasaRoutes(app, {}); apodCache.clear();

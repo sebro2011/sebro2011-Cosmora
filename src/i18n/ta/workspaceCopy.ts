@@ -14,6 +14,8 @@ import type { Copy } from '../workspaceCopy';
 export const workspaceCopyTa: Copy = {
 
   /* ---------------------------------------------------------------- shell */
+  wsMobileWorkspace: 'பணி',
+  wsMobileNews: 'செய்தி',
   wsMenuChat: 'NOVA அரட்டை',
   wsMenuNews: 'விண்வெளிச் செய்திகள்',
   wsMenuProjects: 'பயணங்கள்',
@@ -537,7 +539,7 @@ export const workspaceCopyTa: Copy = {
 
   /* ------------------------------------------------------- AI provider status */
   wsAiProbeIntro:
-    'இந்த deployment இல் ஒவ்வொரு வழங்குநரையும் உண்மையில் அணுக முடியுமா என்பதைச் சரிபார்க்கிறது. அமைக்கப்பட்ட ஒரு key காலாவதியாகியிருக்கலாம், free-tier இருப்பு தீர்ந்திருக்கலாம், அல்லது அதற்கு அனுமதி இல்லாத model ஒன்றை நோக்கியிருக்கலாம்.',
+    'சேவையகத்தில் அமைக்கப்பட்டுள்ள AI சேவைகள் இங்கே காட்டப்படும். நிர்வாகி மட்டுமே நேரடிக் கோரிக்கையைச் சோதிக்க முடியும்.',
   wsAiProbeRecheck: 'மீண்டும் சரிபார்',
   wsAiProbeChecking: 'சரிபார்க்கிறது…',
   wsAiProbeOk: 'வேலை செய்கிறது',
