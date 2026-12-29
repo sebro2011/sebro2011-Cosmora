@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { Check, UserRound } from 'lucide-react';
 import { useTheme } from '../../app/theme';
 import { isAutoUpdateEnabled, setAutoUpdateEnabled } from '../../lib/pwaUpdate';
+import CustomizeButton from '../../components/personalization/CustomizeButton';
 import ThemeOptions from '../../app/ThemeOptions';
 import { useLanguage } from '../../app/LanguageMenu';
 import { Link } from '../../app/router';
@@ -138,6 +139,7 @@ export default function SettingsSurface() {
         </h2>
         <div className="mt-3">
           <ThemeOptions compact />
+          <div className="mt-3"><CustomizeButton /></div>
         </div>
         <div className="mt-2 divide-y" style={{ borderColor: 'var(--color-ws-border)' }}>
           <Toggle

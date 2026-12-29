@@ -47,3 +47,52 @@
   :root .explore-space :is([data-glass], .cosmora-dock) { border-color: CanvasText; }
   .explore-space :is([data-glass], .cosmora-dock) :focus-visible { outline-color: Highlight; }
 }
+
+/* Keep the default sky and the science data colours unchanged. */
+.explore-space[data-sky="aurora"] .cosmora-sky {
+  background:
+    radial-gradient(ellipse at 85% 10%, #097a686e, transparent 55%),
+    linear-gradient(143deg, #030b20fa 18%, #1c174db3 54%, #031224de),
+    url('/images/cosmora-nebula.webp') center / cover;
+}
+.explore-space[data-sky="night"] .cosmora-sky { background: #050b19; }
+:root:not([data-nova-contrast="high"]) .explore-space:not([data-accent="blue"]) {
+  --color-atmo: var(--personal-glow);
+  --lg-border-focus: var(--personal-glow);
+}
+@media not (forced-colors: active) {
+  :root:not([data-nova-contrast="high"]) .explore-space:not([data-accent="blue"]) :is(.cosmora-header .cosmora-ask, .lg-btn--primary, button.bg-atmo, .welcome-screen__alternative) {
+    background: linear-gradient(115deg, #f2faff, var(--personal-glow) 48%, var(--personal-edge));
+    color: #081931;
+  }
+  :root:not([data-nova-contrast="high"]) .explore-space:not([data-accent="blue"]) .cosmora-horizon {
+    background-image: linear-gradient(110deg, var(--personal-glow), var(--personal-edge));
+  }
+  .explore-space:not([data-accent="blue"]) .world-copy__kicker { color: var(--personal-glow); }
+}
+.worlds__stage { position: relative; }
+.home-customize {
+  position: absolute;
+  top: 12px;
+  right: 0;
+  z-index: 2;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid #d8eaff40;
+  border-radius: 32px;
+  background: #0c1834e8;
+  color: #edf5ff;
+  font-size: 13px;
+  box-shadow: inset 0 1px 1px #ffffff24;
+}
+.home-customize svg { color: var(--personal-glow); }
+.home-customize:hover { border-color: var(--personal-glow); }
+.home-customize:focus-visible { outline: 2px solid var(--lg-border-focus); outline-offset: 3px; }
+[data-home-section] + [data-home-section="sky"] { margin-top: 32px; }
+@media (max-width: 960px) {
+  .home-customize { padding: 0; width: 44px; height: 44px; justify-content: center; }
+  .home-customize span { display: none; }
+}

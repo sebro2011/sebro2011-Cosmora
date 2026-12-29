@@ -1,4 +1,4 @@
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Eclipse, MoonStar, Orbit, Pause, Sparkles } from 'lucide-react';
 import type { TabId } from '../../ui/navigation';
@@ -9,6 +9,8 @@ import { spaceSoundscape } from '../../utils/spaceSoundscape';
 import { useDevicePerformance } from '../../hooks/useDevicePerformance';
 import { getHeroEarthConfig } from '../../three/earthConfig';
 import ErrorBoundary from '../../ui/ErrorBoundary';
+import { usePersonalization } from '../../app/personalization';
+import CustomizeButton from '../../components/personalization/CustomizeButton';
 import MoonCalendar from './MoonCalendar';
 
 const OrbitalEarth = lazyWithRetry(() => import('../../components/hero/OrbitalEarth'));
@@ -20,8 +22,14 @@ const worlds = [
 
 export default function HomeHero({ onNavigate }: { onNavigate: (tab: TabId) => void }) {
   const { t, i18n } = useTranslation();
-  const [index, setIndex] = useState(0);
+  const { prefs } = usePersonalization();
+  const start = worlds.findIndex(item => item.id === prefs.world);
+  const [index, setIndex] = useState(start);
   const [rotate, setRotate] = useState(false);
+  useEffect(() => {
+    setIndex(start);
+    setRotate(false);
+  }, [start]);
   const { supportsWebGL, isOptimizedModeActive, qualityProfile } = useDevicePerformance();
   const canRotate = supportsWebGL && !isOptimizedModeActive && getHeroEarthConfig(qualityProfile).enableWebGL;
   const world = worlds[index];
@@ -40,6 +48,7 @@ export default function HomeHero({ onNavigate }: { onNavigate: (tab: TabId) => v
   return (
     <section className="cosmora-hero worlds" data-world={world.id} aria-labelledby="hero-title">
       <div className="worlds__stage">
+        <CustomizeButton home />
         <div className="world-copy">
           <div className="world-copy__kicker"><i />COSMORA V4 · Beyond Exploration</div>
           <div aria-live="polite">
@@ -84,11 +93,11 @@ export default function HomeHero({ onNavigate }: { onNavigate: (tab: TabId) => v
           </div>
         </div>
       </div>
-      <MoonCalendar ask={ask} />
+      {prefs.calendar && <MoonCalendar ask={ask} />}
       <nav className="world-links" aria-label={t('welcomeTopicsLabel')}>
-        <a href="#tonights-sky"><MoonStar size={16} aria-hidden="true" />{t('skyTonight')}</a>
+        {!prefs.hidden.includes('sky') && <a href="#tonights-sky"><MoonStar size={16} aria-hidden="true" />{t('skyTonight')}</a>}
         <Link to="/explore/labs#eclipses"><Eclipse size={16} aria-hidden="true" />{t('lunarEclipses')}</Link>
-        <a href="#mission-overview">{t('heroCtaSecondary')} <ArrowUpRight size={14}/></a>
+        {!prefs.hidden.includes('overview') && <a href="#mission-overview">{t('heroCtaSecondary')} <ArrowUpRight size={14}/></a>}
         <button type="button" onClick={() => onNavigate('apod')}>{t('heroCtaTertiary')} <ArrowUpRight size={14}/></button>
         {world.id === 'earth' && <small>{t('heroImageCredit')}</small>}
       </nav>

@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { navigate, normalisePath, useNavigate, useRoute, type AppRoute } from './app/router';
 import AppShell from './app/AppShell';
 import { ROUTE_LABEL_KEYS, navItemForRoute } from './app/navConfig';
+import { usePersonalization } from './app/personalization';
 import { useGlassHighlight } from './ui/useGlassHighlight';
 import HomeSurface from './workspace/home/HomeSurface';
 import RequireAuth from './auth/RequireAuth';
@@ -71,6 +72,7 @@ const MODULE_SURFACES: Partial<Record<AppRoute['name'], LazyExoticComponent<() =
 /** Branded loading state for the Explore chunk (kept dark: Explore is dark). */
 function ExploreLoading({ tab }: { tab: TabId }) {
   const { t } = useTranslation();
+  const { prefs: { world } } = usePersonalization();
   const showHeroPoster = tab === 'home';
   if (showHeroPoster && shouldStartWelcome()) {
     return <div role="status" aria-label={t('loadingExplore')}><WelcomeIntro /></div>;
@@ -84,7 +86,10 @@ function ExploreLoading({ tab }: { tab: TabId }) {
     >
       {showHeroPoster && (
         <div className="pointer-events-none absolute inset-0">
-          <PosterEarth />
+          {world === 'earth' ? <PosterEarth /> : (
+            <img src={'/images/orb-' + world + '.webp'} alt="" fetchPriority="high"
+              style={{ position: 'absolute', right: '-6%', bottom: '-15%', width: 'min(85vw, 82vh)', opacity: 0.8 }} />
+          )}
         </div>
       )}
       <div className="relative z-10 flex flex-col items-center gap-3">

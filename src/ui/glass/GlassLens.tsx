@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react';
+import { usePersonalization } from '../../app/personalization';
 import { useTheme } from '../../app/theme';
 import { onPerformanceMode, PERFORMANCE_MODE_KEY, readSavedUserMode } from '../../hooks/performanceMode';
 import { onGlassHighlight, type Highlight } from '../useGlassHighlight';
@@ -28,6 +29,7 @@ export function GlassLens({ pill = true, glint = false, paused = false }) {
   const layer = useRef<HTMLSpanElement>(null);
   const image = useRef<SVGFEImageElement>(null);
   const { highContrast, reducedMotion } = useTheme();
+  const { prefs: { glass } } = usePersonalization();
 
   useEffect(() => {
     const overlay = layer.current;
@@ -56,9 +58,9 @@ export function GlassLens({ pill = true, glint = false, paused = false }) {
       stop();
       stop = () => {};
       const level = baseQuality({
-        opaque: !backdrop || opaque.matches || highContrast,
+        opaque: glass === 'solid' || !backdrop || opaque.matches || highContrast,
         reducedMotion: reducedMotion || quiet.matches,
-        constrained: slow || paused || document.hidden || small.matches || !!nav.connection?.saveData || mode === 'optimized',
+        constrained: glass === 'lite' || slow || paused || document.hidden || small.matches || !!nav.connection?.saveData || mode === 'optimized',
         cores, memoryGB, svgBackdrop,
       });
       host.dataset.glass = level === 'balanced' ? 'lite' : level;
@@ -157,7 +159,7 @@ export function GlassLens({ pill = true, glint = false, paused = false }) {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('storage', storage);
     };
-  }, [id, glint, paused, pill, highContrast, reducedMotion]);
+  }, [id, glint, paused, pill, highContrast, reducedMotion, glass]);
 
   return (
     <span className="lg-optics" aria-hidden="true" ref={layer}>

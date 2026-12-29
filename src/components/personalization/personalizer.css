@@ -1,0 +1,112 @@
+/* Loaded with the dialog only. Use a night palette even from the light workspace. */
+.customize-layer .lg-backdrop { z-index: 210; background-color: #020617aa; }
+.customize-layer .personalizer {
+  --lg-text: #f5f8ff;
+  --lg-text-muted: #bac9e0;
+  --lg-border: #b3cafe33;
+  --lg-bg-inset: #182844;
+  color-scheme: dark;
+  color: var(--lg-text);
+  background: radial-gradient(100% 80% at 100% -10%, #253b60, transparent), #0b1428;
+  border: 1px solid #aac2fa4a;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.personalizer h2 { white-space: normal; }
+.personalizer > div:first-child svg { color: var(--pc); }
+.personalizer :is(button, input) { cursor: pointer; }
+.personalizer :is(button, input):focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.personalizer :is(.pc-tabs, .pc-body, .pc-footer, .pc-session) button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  color: #dfeaff;
+  min-height: 44px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  padding: 6px 11px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+.personalizer button:hover:not([aria-disabled=true]) { background-color: #ffffff12; }
+.pc-tabs { display: grid; grid-template-columns: 1fr 1fr; padding: 4px; background: #030919a6; margin: 14px 20px 4px; border-radius: 17px; }
+.personalizer .pc-tabs button[aria-pressed=true] { background: #203354; box-shadow: inset 0 1px #ffffff30; color: var(--pc); }
+.pc-body { padding: 14px 20px 18px; min-height: 0; overflow: auto; overscroll-behavior: contain; scroll-padding-block: 15px; }
+.pc-preview {
+  display: flex;
+  position: relative;
+  align-items: center;
+  padding: 0 20px;
+  height: clamp(88px, 15vh, 130px);
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 18px;
+  border: 1px solid var(--lg-border);
+  background: linear-gradient(112deg,#020712d9,#0d1b3c44),url('/images/cosmora-nebula.webp') center/cover;
+}
+.pc-preview[data-sky=aurora] {
+  background: radial-gradient(ellipse at 85% 10%, #0c9e85a6, transparent 59%),
+    linear-gradient(143deg,#030b20fa 18%, #1c174db3 54%, #031224de),url('/images/cosmora-nebula.webp') center/cover;
+}
+.pc-preview[data-sky=night] { background: #050b19; }
+.pc-preview img { position: absolute; width: min(45%, 180px); right: 3%; top: 12%; z-index: -1; }
+.pc-preview div { max-width: 53%; }
+.pc-preview span { font: 600 11px var(--font-mono); letter-spacing: .17em; }
+.pc-preview b { display: block; font-size: clamp(17px,4vw,26px); font-weight: 580; color: var(--pc); }
+.pc-preview i { display: flex; gap: 6px; position: absolute; right: 10%; bottom: 14%; padding: 7px 10px; border-radius: 25px; border: 1px solid #fff6; background: #111c3c80; }
+.pc-preview[data-glass-preview=lite] i { background-color: #101d3ad9; }
+.pc-preview[data-glass-preview=solid] i { background-color: #101d3a; }
+.pc-preview i span { width: 6px; height: 6px; border-radius: 7px; background: #fff; }
+.pc-preview i span:first-child { width: 18px; background: linear-gradient(90deg,var(--pc),var(--pc-edge)); }
+.pc-choices, .pc-body h3 { margin-top: 16px; min-width: 0; }
+.pc-choices legend, .pc-body h3 { font-size: 14px; font-weight: 600; }
+.pc-choices > div { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
+.personalizer .pc-body .pc-choices button { flex: 1 1 0; min-width: min-content; padding-inline: 7px; border-color: var(--lg-border); background: #ffffff07; }
+.personalizer .pc-body .pc-choices button:hover { background-color: #ffffff12; }
+.personalizer .pc-body .pc-choices button[aria-pressed=true] {
+  border-color: var(--pc);
+  color: var(--pc);
+  background: color-mix(in srgb, var(--pc) 12%, transparent);
+}
+.pc-swatch { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 100%; color: #061832; }
+.pc-body > p, .pc-notice { margin-top: 6px; font-size: 12px; color: #b9c9e3; }
+.pc-notice:not(:empty) { margin: 6px 20px; color: var(--pc); }
+.pc-line, .pc-line label { display: flex; align-items: center; gap: 9px; }
+.pc-line { padding-block: 5px; min-height: 48px; border-bottom: 1px solid var(--lg-border); }
+.pc-body ol { margin-top: 10px; list-style: none; }
+.pc-line label, label.pc-line { cursor: pointer; min-height: 44px; flex: 1; min-width: 0; }
+.pc-line input { width: 19px; height: 19px; flex-shrink: 0; accent-color: var(--pc); }
+.personalizer .pc-body .pc-line button { min-width: 44px; background: #c1cdff0e; padding-inline: 0; }
+.pc-line button[aria-disabled=true] { opacity: .38; cursor: default; }
+.pc-footer { display: flex; align-items: center; gap: 5px; padding: 12px 18px; border-top: 1px solid var(--lg-border); }
+.pc-footer > :first-child { margin-right: auto; }
+.personalizer .pc-footer .pc-apply, .personalizer .pc-session button { background: var(--pc); color: #061832; font-weight: 650; padding-inline: 18px; }
+.pc-session { padding: 20px; }
+.pc-session p { margin-bottom: 1rem; }
+@media (max-width: 510px) {
+  .pc-tabs { margin: 10px 12px 2px; }
+  .pc-body { padding: 10px 14px 14px; }
+  .pc-footer { padding: 9px 10px; gap: 2px; }
+  .personalizer .pc-footer button, .personalizer .pc-footer button.pc-apply { padding-inline: 8px; }
+  .pc-footer > :first-child { min-width: 44px; }
+  .pc-footer > :first-child span { display: none; }
+  .pc-choices > div { gap: 5px; }
+  .pc-line { gap: 5px; }
+  .pc-choices { margin-top: 12px; }
+}
+@media (max-height: 530px) {
+  .personalizer > div:first-child { padding-block: 4px; }
+  .personalizer > div:first-child p { display: none; }
+  .pc-tabs { margin-top: 4px; padding: 0; }
+  .pc-footer { padding-block: 5px; }
+}
+@media (forced-colors: active) {
+  .personalizer button[aria-pressed=true] { outline: 2px solid Highlight; }
+  .pc-swatch { forced-color-adjust: none; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .customize-layer .lg-backdrop { backdrop-filter: none; background-color: #050b19; }
+}

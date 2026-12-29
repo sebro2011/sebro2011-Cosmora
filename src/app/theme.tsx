@@ -9,6 +9,7 @@
  * app). Settings (Phase 3C) will persist the same keys to the user profile and
  * hydrate them here.
  */
+import { PersonalizationProvider } from './personalization';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
@@ -145,7 +146,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     [preference, theme, setPreference, toggleTheme, reducedMotion, setReducedMotion, highContrast, setHighContrast],
   );
 
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  return <ThemeContext.Provider value={value}><PersonalizationProvider>{children}</PersonalizationProvider></ThemeContext.Provider>;
 }
 
 export function useTheme(): ThemeContextValue {
