@@ -3297,7 +3297,8 @@ button.nova-news-card__play:focus-visible {
 .nova-mobile-bar__item[aria-expanded='true'] { color: var(--color-ws-text); }
 .nova-mobile-bar__item[aria-current='page'] .nova-mobile-bar__icon,
 .nova-mobile-bar__item[aria-expanded='true'] .nova-mobile-bar__icon {
-  background: color-mix(in srgb, var(--color-ws-accent) 17%, transparent);
+  /* No fill here: the shared dock indicator (liquid-glass.css) is the one
+     active capsule, and its glow sits behind the icon + label. */
   color: var(--color-ws-accent-ink);
 }
 .nova-mobile-bar__item:focus-visible { outline: 2px solid var(--color-ws-accent); outline-offset: -2px; }
@@ -4195,9 +4196,11 @@ button.nova-news-card__play:focus-visible {
   box-shadow: var(--lg-shadow-floating);
 }
 .nova-mobile-bar__item[aria-current='page'], .nova-mobile-bar__item[aria-expanded='true'] {
+  /* The sliding dock indicator owns the active fill and glow; painting the
+     item itself would cover the capsule that springs between destinations. */
   border-radius: var(--lg-radius-pill);
-  background: var(--lg-active-fill);
-  box-shadow: var(--lg-shadow-sm);
+  background: transparent;
+  box-shadow: none;
 }
 .nova-app .nova-mobile-bar__item .nova-mobile-bar__icon { background: transparent; }
 @media (min-width: 1024px) {
