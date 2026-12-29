@@ -44,6 +44,10 @@ export default function AppShell({ route, children }: { route: AppRoute; childre
     '--color-ws-accent-solid': colors.solid,
     '--color-ws-accent-ink': theme === 'light' ? colors.ink : colors.glow,
     '--color-ws-accent-2': theme === 'light' ? colors.ink : colors.edge,
+    // The chosen accent also tints the glass material itself (a ~12% wash
+    // laid over the surface, never over its text). Blue is the default
+    // tintless glass, and high contrast keeps surfaces solid and untinted.
+    '--glass-tint': `${theme === 'light' ? colors.solid : colors.glow}1f`,
   } as React.CSSProperties;
   const lang = ((i18n.language || 'en').slice(0, 2) as SupportedLanguage) || 'en';
   /**

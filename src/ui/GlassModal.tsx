@@ -100,6 +100,7 @@ export function GlassModal({
         aria-labelledby={showHeader && title ? titleId : undefined}
         aria-describedby={showHeader && description ? descId : undefined}
         aria-label={!showHeader || !title ? ariaLabel || closeLabel : undefined}
+        data-glass-material="frosted"
         className={cx(
           'lg-modal lg-specular flex max-h-[90vh] max-h-[90dvh] w-full flex-col overflow-hidden',
           SIZE_CLASS[size],

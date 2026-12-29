@@ -15,6 +15,8 @@ const fragment = `#version 300 es
 precision highp float;
 uniform vec2 size;
 uniform vec2 pointer;
+uniform float uDispersion;
+uniform float uGlare;
 out vec4 color;
 void main() {
   vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
@@ -26,13 +28,22 @@ void main() {
   vec3 normal = normalize(vec3(normalize(q) * slope, 1.0 - .82 * slope));
   vec3 eye = vec3(0., 0., 1.);
   vec3 light = normalize(vec3((pointer - p) * .32, 42.));
-  float fresnel = .04 + .96 * pow(1. - normal.z, 5.);
+  // Schlick Fresnel at the shared IOR (optics.ts GLASS_IOR = 1.46):
+  // F0 = ((1.46-1)/(1.46+1))^2 ~= .035 head-on, rising to a mirror at grazing.
+  float fresnel = .035 + .965 * pow(1. - normal.z, 5.);
   float specular = pow(max(dot(reflect(-light, normal), eye), 0.), 18.);
   float focus = exp(-length(pointer - p) / 145.);
   vec3 ray = refract(-eye, normal, 1. / 1.46);
   vec3 tint = mix(vec3(.48,.85,1.), vec3(.85,.75,1.), .5 + ray.y);
-  float alpha = focus * (.48 * fresnel + .36 * specular + .15 * slope);
-  color = vec4(mix(tint, vec3(1.), specular), alpha);
+  // Chromatic dispersion at the rim, per material profile (optics.ts):
+  // the colour channels bend by slightly different amounts where the surface
+  // curves, so the edge fringes warm on one side and cool on the other.
+  // It is exactly zero in the flat centre, like a real lens. uGlare scales
+  // the specular light the same way (the adapted Studio preset asks for a
+  // strong glare; hybrid keeps 1.0, liquid 1.35 — never its raw 90).
+  vec3 dispersion = vec3(ray.x, 0., -ray.x) * slope * uDispersion;
+  float alpha = focus * (.48 * fresnel + .36 * specular * uGlare + .15 * slope);
+  color = vec4(mix(tint + dispersion, vec3(1.), specular), alpha);
 }`;
 
 export interface Glint {
@@ -40,7 +51,14 @@ export interface Glint {
   dispose(): void;
 }
 
-export function createGlint(layer: HTMLElement, cores: number, memoryGB: number | undefined, lost: () => void): Glint | null {
+/** Per-material light tuning. Defaults are the house hybrid values, so
+ * existing callers render exactly as before. */
+export interface GlintOptics {
+  dispersion?: number;
+  glare?: number;
+}
+
+export function createGlint(layer: HTMLElement, cores: number, memoryGB: number | undefined, lost: () => void, optics: GlintOptics = {}): Glint | null {
   const { tier } = classifyGpuTier({
     ...probeWebGLCapabilities(), cores, memoryGB: memoryGB ?? null, isMobile: false,
   });
@@ -73,6 +91,8 @@ export function createGlint(layer: HTMLElement, cores: number, memoryGB: number 
     gl.useProgram(program);
     const size = gl.getUniformLocation(program, 'size');
     const cursor = gl.getUniformLocation(program, 'pointer');
+    gl.uniform1f(gl.getUniformLocation(program, 'uDispersion'), optics.dispersion ?? 0.22);
+    gl.uniform1f(gl.getUniformLocation(program, 'uGlare'), optics.glare ?? 1);
     canvas.addEventListener('webglcontextlost', lost);
     layer.appendChild(canvas);
     return {

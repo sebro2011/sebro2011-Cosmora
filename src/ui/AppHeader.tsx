@@ -200,7 +200,7 @@ export default function AppHeader({
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 4, scale: 0.99 }}
                       transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                      className="lg-menu lg-specular absolute left-0 top-[calc(100%+10px)] w-[340px] overflow-hidden rounded-[14px] border border-line bg-abyss/95 p-1.5 shadow-[0_28px_70px_-30px_rgba(0,0,0,0.95)] glass-strong"
+                      data-glass-material="frosted" className="lg-menu lg-specular absolute left-0 top-[calc(100%+10px)] w-[340px] overflow-hidden rounded-[14px] border border-line bg-abyss/95 p-1.5 shadow-[0_28px_70px_-30px_rgba(0,0,0,0.95)] glass-strong"
                     >
                       {items.map((item) => {
                         const Icon = item.icon;
@@ -267,7 +267,7 @@ export default function AppHeader({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 4 }}
                   transition={{ duration: 0.15 }}
-                  className="lg-menu lg-specular absolute right-0 top-[calc(100%+8px)] w-56 overflow-hidden rounded-[12px] border border-line bg-abyss/97 p-1.5 shadow-[0_24px_60px_-28px_rgba(0,0,0,0.95)] glass-strong"
+                  data-glass-material="frosted" className="lg-menu lg-specular absolute right-0 top-[calc(100%+8px)] w-56 overflow-hidden rounded-[12px] border border-line bg-abyss/97 p-1.5 shadow-[0_24px_60px_-28px_rgba(0,0,0,0.95)] glass-strong"
                 >
                   <p className="px-2.5 pb-1 pt-1.5 font-mono text-[9.5px] uppercase tracking-[0.16em] text-ink-4">
                     {t('navLanguage')}
@@ -316,7 +316,7 @@ export default function AppHeader({
             <Menu className="h-4 w-4" strokeWidth={1.8} />
           </button>
         </div>
-        <GlassLens glint={activeTab === 'home'} paused={covered || mobileOpen} />
+        <GlassLens glint={activeTab === 'home'} paused={covered || mobileOpen} material="liquid" />
       </header>
 
       {/* Mobile sheet ----------------------------------------------------- */}

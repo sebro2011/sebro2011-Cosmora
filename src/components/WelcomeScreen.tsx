@@ -145,7 +145,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ lang, onDismiss, o
             >
               {LANGUAGES.map(({ code, native }) => <option key={code} value={code}>{native}</option>)}
             </select>
-            <GlassLens paused={introducing || departing} />
+            <GlassLens paused={introducing || departing} material="liquid" />
           </label>
           </div>
         </header>
@@ -179,7 +179,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ lang, onDismiss, o
             <button type="button" onClick={() => openTopic('earth')}><Earth aria-hidden="true" />{t('welcomeEarth')}</button>
             <button type="button" onClick={() => openTopic('missions')}><Rocket aria-hidden="true" />{t('welcomeMissions')}</button>
             <button type="button" onClick={() => openTopic('exoplanets')}><Orbit aria-hidden="true" />{t('welcomeDeepSpace')}</button>
-            <GlassLens paused={introducing || departing} />
+            <GlassLens paused={introducing || departing} material="liquid" />
           </div>
           <div className="welcome-screen__footer-meta"><span>{t('welcomeArtwork')}</span><span>{APP_VERSION_LABEL}</span></div>
         </footer>

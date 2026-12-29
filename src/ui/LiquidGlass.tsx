@@ -62,11 +62,19 @@ const RADIUS_CLASS: Record<LiquidGlassRadius, string> = {
   pill: 'rounded-full',
 };
 
+/** The three glass materials (see `GlassLens`): `liquid` is clear and
+ * bends sharply, `frosted` is milky and easiest to read, `hybrid` — the
+ * default when the prop is omitted — frosts to its edge under a bright rim.
+ * A material changes only the optics (blur, saturation, rim), never layout,
+ * behaviour or accessibility. */
+export type GlassMaterial = 'hybrid' | 'liquid' | 'frosted';
+
 export interface LiquidGlassProps extends React.HTMLAttributes<HTMLElement> {
   ref?: React.Ref<HTMLElement>;
   as?: LiquidGlassTag;
   variant?: LiquidGlassVariant;
   radius?: LiquidGlassRadius;
+  material?: GlassMaterial;
   /** Adds the restrained 1 px Fresnel optical top reflection edge. */
   specular?: boolean;
   /** Enables restrained hover elevation on fine pointers (disabled under reduced motion). */
@@ -78,6 +86,7 @@ export function LiquidGlass({
   as = 'div',
   variant = 'panel',
   radius = 'lg',
+  material,
   specular = false,
   interactive = false,
   className,
@@ -89,6 +98,7 @@ export function LiquidGlass({
   return (
     <Component
       ref={ref}
+      data-glass-material={material}
       className={cx(
         VARIANT_CLASS[variant],
         RADIUS_CLASS[radius],
@@ -221,11 +231,13 @@ export interface GlassButtonProps extends React.ButtonHTMLAttributes<HTMLButtonE
   ref?: React.Ref<HTMLButtonElement>;
   tone?: GlassButtonTone;
   size?: GlassButtonSize;
+  material?: GlassMaterial;
 }
 
 export function GlassButton({
   tone = 'glass',
   size = 'md',
+  material,
   type = 'button',
   className,
   children,
@@ -236,6 +248,7 @@ export function GlassButton({
     <button
       ref={ref}
       type={type}
+      data-glass-material={material}
       className={cx(BUTTON_TONE_CLASS[tone], BUTTON_SIZE_CLASS[size], className)}
       {...rest}
     >
