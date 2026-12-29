@@ -14,6 +14,7 @@ import { TrilingualProvider } from './context/TrilingualProvider.jsx';
 import { ThemeProvider } from './app/theme.tsx';
 import { RouterProvider } from './app/router.tsx';
 import { AuthProvider } from './auth/AuthProvider.tsx';
+import { AutoPerformanceProvider } from './performance/AutoPerformance.tsx';
 import App from './App.tsx';
 import { registerDevDiagnosticsHook } from './lib/diagnostics.ts';
 import { canRecoverChunkFailure, attachPwaLifecycle, isUpdateReloadApproved, activateWaitingWorkerForChunkFailure } from './lib/pwaUpdate.ts';
@@ -158,7 +159,9 @@ function render() {
           <RouterProvider>
             <AuthProvider>
               <TrilingualProvider>
-                <App />
+                <AutoPerformanceProvider>
+                  <App />
+                </AutoPerformanceProvider>
               </TrilingualProvider>
             </AuthProvider>
           </RouterProvider>

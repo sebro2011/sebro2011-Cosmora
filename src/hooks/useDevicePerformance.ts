@@ -8,6 +8,12 @@ import {
   type PerformanceMode,
   type QualityProfile,
 } from '../three/quality';
+import {
+  getSitePerformanceLevel,
+  onSitePerformanceLevel,
+  tierCapForLevel,
+  type SitePerformanceLevel,
+} from '../performance/autoPerformance';
 
 export type { GpuTier, PerformanceMode, QualityProfile } from '../three/quality';
 
@@ -264,6 +270,15 @@ export function useDevicePerformance(): UseDevicePerformanceReturn {
     detectHardware(true);
   }, [detectHardware]);
 
+  /* Site-wide auto performance (AutoPerformanceProvider) may clamp the 3D
+   * tier at runtime — a strong GPU on a throttled network or a dying
+   * battery should not keep cinematic budgets. Explicit user modes are
+   * never clamped: `optimized` already pins tier-0, and `high` is a
+   * deliberate override. Outside the provider the level is null and the
+   * classification below is exactly what it always was. */
+  const [siteLevel, setSiteLevel] = useState<SitePerformanceLevel | null>(getSitePerformanceLevel());
+  useEffect(() => onSitePerformanceLevel(setSiteLevel), []);
+
   const classification = useMemo(() => {
     if (!hardware.detected && userMode === 'auto') {
       return {
@@ -272,8 +287,17 @@ export function useDevicePerformance(): UseDevicePerformanceReturn {
         reason: 'Checking hardware...',
       };
     }
-    return classifyGpuTier(hardware, userMode);
-  }, [hardware, userMode]);
+    const base = classifyGpuTier(hardware, userMode);
+    if (!siteLevel || userMode !== 'auto') return base;
+    const cap = tierCapForLevel(siteLevel);
+    const order: GpuTier[] = ['tier-0', 'tier-1', 'tier-2', 'tier-3'];
+    if (order.indexOf(base.tier) <= order.indexOf(cap)) return base;
+    return {
+      tier: cap,
+      profile: QUALITY_PROFILES[cap],
+      reason: `${base.reason} • Auto performance: ${siteLevel}`,
+    };
+  }, [hardware, userMode, siteLevel]);
 
   const autoClassification = useMemo(() => classifyGpuTier(hardware, 'auto'), [hardware]);
 

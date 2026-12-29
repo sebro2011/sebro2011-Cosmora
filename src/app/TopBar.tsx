@@ -124,7 +124,7 @@ export default function TopBar({
       <AmbientSoundscapeControl lang={i18n.language === 'si' ? 'si' : i18n.language === 'ta' ? 'ta' : 'en'} />
       <ThemeButton />
       <LanguageMenu compact={isMobile} />
-      <GlassLens pill={false} />
+      <GlassLens pill={false} material="liquid" />
     </header>
   );
 }
