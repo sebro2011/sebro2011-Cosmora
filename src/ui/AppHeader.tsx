@@ -30,6 +30,7 @@ import type { SupportedLanguage } from '../i18n/translations';
 import { NAV_ENTRIES, NAV_GROUPS, type TabId } from './navigation';
 import { cx } from './primitives';
 import { useBodyScrollLock, useEscape, useFocusTrap, useMediaQuery } from '../app/hooks';
+import { GlassLens } from './glass/GlassLens';
 import { CosmoraMark } from './CosmoraMark';
 import AmbientSoundscapeControl from '../components/AmbientSoundscapeControl';
 import { LANGUAGES, selectLanguage } from './languages';
@@ -57,6 +58,7 @@ function useOutsideClose(onClose: () => void) {
 
 export interface AppHeaderProps {
   activeTab: TabId;
+  covered?: boolean;
   onTabChange: (tab: TabId) => void;
   onOpenExport?: () => void;
   dataStatus?: React.ReactNode;
@@ -76,6 +78,7 @@ export interface AppHeaderProps {
 
 export default function AppHeader({
   activeTab,
+  covered = false,
   onTabChange,
   onOpenExport,
   dataStatus,
@@ -313,6 +316,7 @@ export default function AppHeader({
             <Menu className="h-4 w-4" strokeWidth={1.8} />
           </button>
         </div>
+        <GlassLens glint={activeTab === 'home'} paused={covered || mobileOpen} />
       </header>
 
       {/* Mobile sheet ----------------------------------------------------- */}

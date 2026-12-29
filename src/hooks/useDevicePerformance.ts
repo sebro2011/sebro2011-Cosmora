@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { readSavedUserMode, saveUserMode } from './performanceMode';
 import {
   classifyGpuTier,
   isSoftwareRendererName,
@@ -63,8 +64,6 @@ interface NavigatorWithDeviceHints extends Navigator {
     saveData?: boolean;
   };
 }
-
-const STORAGE_KEY = 'nasa_space_perf_mode';
 
 let cachedWebGLProbe: WebGLProbeResult | null = null;
 
@@ -169,19 +168,6 @@ export function probeWebGLCapabilities(options: {
 const MOBILE_UA_REGEX =
   /(android|bb\d+|meego).+mobile|avantgo|bada\/|blackberry|blazer|compal|elaine|fennec|hiptop|iemobile|ip(hone|od)|iris|kindle|lge |maemo|midp|mmp|mobile.+firefox|netfront|opera m(ob|in)i|palm( os)?|phone|p(ixi|re)\/|plucker|pocket|psp|series(4|6)0|symbian|treo|up\.(browser|link)|vodafone|wap|windows ce|xda|xiino/i;
 
-function readSavedUserMode(): PerformanceMode {
-  if (typeof window === 'undefined') return 'auto';
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'auto' || saved === 'optimized' || saved === 'high') {
-      return saved;
-    }
-  } catch {
-    // Storage unavailable (private browsing / sandbox).
-  }
-  return 'auto';
-}
-
 interface RawHardwareState {
   cores: number;
   memoryGB: number | null;
@@ -260,27 +246,19 @@ export function useDevicePerformance(): UseDevicePerformanceReturn {
     };
   }, [detectHardware]);
 
-  const setUserMode = useCallback((mode: PerformanceMode) => {
-    setUserModeState(mode);
-    try {
-      localStorage.setItem(STORAGE_KEY, mode);
-    } catch {
-      // Ignore storage failures.
-    }
+  // Persist synchronously even when a mode change also leaves the scene.
+  // Keep writes and subscriber notifications out of React state updaters.
+  const currentMode = useRef(userMode);
+  const setUserMode = useCallback((next: PerformanceMode) => {
+    currentMode.current = next;
+    setUserModeState(next);
+    saveUserMode(next);
   }, []);
 
   const togglePerfMode = useCallback(() => {
-    setUserModeState((prev) => {
-      const next: PerformanceMode =
-        prev === 'auto' ? 'optimized' : prev === 'optimized' ? 'high' : 'auto';
-      try {
-        localStorage.setItem(STORAGE_KEY, next);
-      } catch {
-        // Ignore storage failures.
-      }
-      return next;
-    });
-  }, []);
+    const prev = currentMode.current;
+    setUserMode(prev === 'auto' ? 'optimized' : prev === 'optimized' ? 'high' : 'auto');
+  }, [setUserMode]);
 
   const recheckPerformance = useCallback(() => {
     detectHardware(true);

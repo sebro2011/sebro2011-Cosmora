@@ -60,13 +60,13 @@ export const SavedFavorites: React.FC<SavedFavoritesProps> = React.memo(({
   return (
     <div className="w-full space-y-6">
       {/* Header Bar with Counters & Action Filter */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 apple-liquid-glass p-6 rounded-3xl shadow-xl">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-[14px] bg-gradient-to-tr from-pink-500/20 to-cyan-500/20 border border-pink-500/30 flex items-center justify-center shadow-lg">
+      <div className="flex flex-col lg:flex-row lg:flex-wrap items-stretch lg:items-center justify-between gap-4 apple-liquid-glass p-4 sm:p-6 rounded-3xl shadow-xl">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="w-10 h-10 shrink-0 sm:w-12 sm:h-12 rounded-[14px] bg-gradient-to-tr from-pink-500/20 to-cyan-500/20 border border-pink-500/30 flex items-center justify-center shadow-lg">
             <Heart className="w-6 h-6 text-pink-400 fill-pink-500/30 animate-pulse" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-bold text-white font-display tracking-wide">
                 {t.savedHeading}
               </h2>
@@ -82,10 +82,12 @@ export const SavedFavorites: React.FC<SavedFavoritesProps> = React.memo(({
 
         {/* Filter Pills & Clear Button */}
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center p-1.5 apple-liquid-glass rounded-[14px]">
+          <div className="flex max-w-full flex-wrap items-center justify-center p-1.5 apple-liquid-glass rounded-[14px]">
             <button
+              type="button"
+              aria-pressed={activeFilter === 'all'}
               onClick={() => setActiveFilter('all')}
-              className={`px-3.5 py-1.5 rounded-[10px] text-xs font-semibold transition ${
+              className={`grow min-h-10 justify-center px-3 py-1.5 rounded-[10px] text-xs font-semibold transition ${
                 activeFilter === 'all'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm font-bold'
                   : 'text-ink-2 hover:text-ink'
@@ -94,8 +96,10 @@ export const SavedFavorites: React.FC<SavedFavoritesProps> = React.memo(({
               {t.filterAll} ({totalCount})
             </button>
             <button
+              type="button"
+              aria-pressed={activeFilter === 'apod'}
               onClick={() => setActiveFilter('apod')}
-              className={`px-3.5 py-1.5 rounded-[10px] text-xs font-semibold transition flex items-center gap-1.5 ${
+              className={`grow min-h-10 justify-center px-3 py-1.5 rounded-[10px] text-xs font-semibold transition flex items-center gap-1.5 ${
                 activeFilter === 'apod'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm font-bold'
                   : 'text-ink-2 hover:text-ink'
@@ -105,8 +109,10 @@ export const SavedFavorites: React.FC<SavedFavoritesProps> = React.memo(({
               <span>APOD ({savedApods.length})</span>
             </button>
             <button
+              type="button"
+              aria-pressed={activeFilter === 'missions'}
               onClick={() => setActiveFilter('missions')}
-              className={`px-3.5 py-1.5 rounded-[10px] text-xs font-semibold transition flex items-center gap-1.5 ${
+              className={`grow min-h-10 justify-center px-3 py-1.5 rounded-[10px] text-xs font-semibold transition flex items-center gap-1.5 ${
                 activeFilter === 'missions'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm font-bold'
                   : 'text-ink-2 hover:text-ink'

@@ -409,6 +409,7 @@ export default function ExploreApp({ tab, onSelectTab, onExitToWorkspace, onOpen
       <div className="cosmora-sky" aria-hidden="true" />
 
       <AppHeader
+        covered={Boolean(welcome)}
         activeTab={activeTab}
         lang={lang}
         onTabChange={handleTabSwitch}

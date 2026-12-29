@@ -14,6 +14,8 @@
 @import "tailwindcss" source("../src");
 @source "../index.html";
 @source not "../src/i18n";
+/* Browser feature queries and shader keywords are not Tailwind classes. */
+@source not "../src/ui/glass";
 @source not "../src/data";
 @source not "../src/utils";
 @source not "../src/components";

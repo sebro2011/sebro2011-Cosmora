@@ -2,9 +2,9 @@
   "generated": "2026-12-29",
   "branch": "main",
   "suites": 149,
-  "tests": 1602,
+  "tests": 1607,
   "fail": 0,
   "python_tests": 107,
-  "chain_sha256": "e9adf45e553d29fd54e22b62d704c3661925821e60f1054ba12b57224e96d108",
-  "source_sha256": "7e7761bb0f9dba571e0a786b1b2eed44eac9b9febd7bba486a9ca5a91afb686a"
+  "chain_sha256": "e2a19ef5fa6f0583e44c552c3318a365cf22ee5ff7e49baa127ea5ae8252dd8c",
+  "source_sha256": "c3577177025e59da10c5d477c3329aaf0422a14a2bc8f86ff72140506b409087"
 }
