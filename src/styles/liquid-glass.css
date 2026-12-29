@@ -28,6 +28,12 @@
   --lg-z-command: 70;
   --lg-z-toast: 80;
 
+  /* User tint for the glass itself. Transparent by default, so every
+     surface below renders exactly as before; an app shell (or any element)
+     may set it — the personalisation accent does — and the tint is laid
+     over the material, never over the text on it. */
+  --glass-tint: rgb(94 211 242 / 0%);
+
   /* ---- motion ---- */
   --lg-transition: 200ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
 
@@ -121,6 +127,25 @@
   --lg-input-bg: rgba(255, 255, 255, 0.86);
 }
 
+/* ---- Materials (optics only, after the installed liquid-glass skill) ----
+   `liquid` is clear: a thinner blur and more saturation, so the backdrop
+   stays sharp and bends. `frosted` is milky: a thicker blur and calmer
+   saturation, easiest to read over a busy page. `hybrid`, the default when
+   no material is named, keeps the values every class defines for itself.
+   A material never changes layout, colour contrast, or behaviour — in
+   reduced-transparency / high-contrast / forced-colors modes the solid
+   rules below still win, because they come later and set `background`. */
+[data-glass-material='liquid'] {
+  --lg-surface-blur: var(--lg-blur-sm);
+  --lg-surface-saturate: var(--lg-saturate-lg);
+  --lg-blur-lens: 2px;
+}
+[data-glass-material='frosted'] {
+  --lg-surface-blur: var(--lg-blur-lg);
+  --lg-surface-saturate: var(--lg-saturate-sm);
+  --lg-blur-lens: var(--lg-blur-sm);
+}
+
 @layer components {
   /* ---------------- Base & Elevation Variants ---------------- */
   .lg-surface {
@@ -143,34 +168,30 @@
   .lg-panel {
     background: var(--lg-panel-fill);
     border: 1px solid var(--lg-border);
-    box-shadow: var(--lg-shadow-md);
-    -webkit-backdrop-filter: blur(var(--lg-blur-md)) saturate(var(--lg-saturate-md));
-    backdrop-filter: blur(var(--lg-blur-md)) saturate(var(--lg-saturate-md));
+    --_sh: var(--lg-shadow-md);
+    --_b: var(--lg-blur-md); --_s: var(--lg-saturate-md);
   }
 
   .lg-elevated {
     background: var(--lg-sheen), linear-gradient(145deg, var(--lg-tint-elevated-top), var(--lg-tint-elevated-bottom));
     border: 1px solid var(--lg-border-strong);
-    box-shadow: var(--lg-shadow-lg);
-    -webkit-backdrop-filter: blur(var(--lg-blur-lg)) saturate(var(--lg-saturate-lg));
-    backdrop-filter: blur(var(--lg-blur-lg)) saturate(var(--lg-saturate-lg));
+    --_sh: var(--lg-shadow-lg);
+    --_b: var(--lg-blur-lg); --_s: var(--lg-saturate-lg);
   }
 
   .lg-floating {
     background: var(--lg-sheen), var(--lg-bg-floating);
     border: 1px solid var(--lg-border-strong);
-    box-shadow: var(--lg-shadow-floating);
-    -webkit-backdrop-filter: blur(var(--lg-blur-md)) saturate(var(--lg-saturate-md));
-    backdrop-filter: blur(var(--lg-blur-md)) saturate(var(--lg-saturate-md));
+    --_sh: var(--lg-shadow-floating);
+    --_b: var(--lg-blur-md); --_s: var(--lg-saturate-md);
   }
 
   /* ---------------- Semantic Surface Presets ---------------- */
   .lg-nav {
     background: var(--lg-sheen), var(--lg-bg-floating);
     border-color: var(--lg-border);
-    box-shadow: var(--lg-shadow-sm);
-    -webkit-backdrop-filter: blur(var(--lg-blur-md)) saturate(var(--lg-saturate-md));
-    backdrop-filter: blur(var(--lg-blur-md)) saturate(var(--lg-saturate-md));
+    --_sh: var(--lg-shadow-sm);
+    --_b: var(--lg-blur-md); --_s: var(--lg-saturate-md);
   }
 
   .lg-toolbar {
@@ -181,18 +202,16 @@
     border-radius: var(--lg-radius-md);
     background: var(--lg-sheen), var(--lg-bg-floating);
     border: 1px solid var(--lg-border);
-    box-shadow: var(--lg-shadow-sm);
-    -webkit-backdrop-filter: blur(var(--lg-blur-sm)) saturate(var(--lg-saturate-sm));
-    backdrop-filter: blur(var(--lg-blur-sm)) saturate(var(--lg-saturate-sm));
+    --_sh: var(--lg-shadow-sm);
+    --_b: var(--lg-blur-sm); --_s: var(--lg-saturate-sm);
   }
 
   .lg-menu {
     border-radius: var(--lg-radius-md);
     background: var(--lg-sheen), linear-gradient(145deg, var(--lg-tint-elevated-top), var(--lg-tint-elevated-bottom));
     border: 1px solid var(--lg-border-strong);
-    box-shadow: var(--lg-shadow-lg);
-    -webkit-backdrop-filter: blur(var(--lg-blur-lg)) saturate(var(--lg-saturate-lg));
-    backdrop-filter: blur(var(--lg-blur-lg)) saturate(var(--lg-saturate-lg));
+    --_sh: var(--lg-shadow-lg);
+    --_b: var(--lg-blur-lg); --_s: var(--lg-saturate-lg);
   }
 
   .lg-backdrop {
@@ -209,10 +228,9 @@
     border-radius: var(--lg-radius-xl);
     background: var(--lg-sheen), linear-gradient(145deg, var(--lg-tint-elevated-top), var(--lg-tint-elevated-bottom));
     border: 1px solid var(--lg-border-strong);
-    box-shadow: var(--lg-shadow-lg);
+    --_sh: var(--lg-shadow-lg);
     color: var(--lg-text);
-    -webkit-backdrop-filter: blur(var(--lg-blur-lg)) saturate(var(--lg-saturate-lg));
-    backdrop-filter: blur(var(--lg-blur-lg)) saturate(var(--lg-saturate-lg));
+    --_b: var(--lg-blur-lg); --_s: var(--lg-saturate-lg);
   }
 
   /* ---------------- Specular Optical Top Edge ---------------- */
@@ -256,19 +274,24 @@
     color: var(--lg-text);
     font-size: 0.8125rem;
     font-weight: 500;
-    box-shadow: var(--lg-shadow-sm);
+    --_sh: var(--lg-shadow-sm);
     cursor: pointer;
+    --_b: var(--lg-blur-sm); --_s: var(--lg-saturate-sm);
     transition:
       border-color var(--lg-transition),
       background-color var(--lg-transition),
       box-shadow var(--lg-transition),
+      filter var(--lg-transition),
       transform var(--lg-transition);
   }
   .lg-btn:hover:not(:disabled) {
     border-color: var(--lg-border-focus);
   }
+  /* The press light: the glass flashes where it is pressed, and only then.
+     Filter is paint-only, so no layout or hit target ever moves with it. */
   .lg-btn:active:not(:disabled) {
     transform: translateY(1px);
+    filter: brightness(1.09);
   }
   .lg-btn:disabled {
     opacity: 0.45;
@@ -280,7 +303,7 @@
     color: var(--lg-btn-primary-ink);
     font-weight: 600;
   }
-  .lg-btn--ghost {
+  .lg-btn.lg-btn--ghost {
     border-color: transparent;
     background: transparent;
     box-shadow: none;
@@ -316,12 +339,27 @@
     box-shadow: 0 0 0 3px var(--lg-accent-bg);
   }
 
+  /* One backdrop pass for every glass surface. Each class above only names
+     its tier (--_b / --_s); a material (--lg-surface-blur / -saturate, set by
+     [data-glass-material]) retunes the tier without another rule. */
+  .lg-panel, .lg-elevated, .lg-floating, .lg-nav, .lg-toolbar, .lg-menu, .lg-modal, .lg-btn {
+    -webkit-backdrop-filter: blur(var(--lg-surface-blur, var(--_b))) saturate(var(--lg-surface-saturate, var(--_s))) brightness(1.03);
+    backdrop-filter: blur(var(--lg-surface-blur, var(--_b))) saturate(var(--lg-surface-saturate, var(--_s))) brightness(1.03);
+    /* The user's tint, laid over the material (a full-spread inset shadow
+       follows the corners and sits under the content) with its shadow. */
+    box-shadow: inset 0 0 0 100vmax var(--glass-tint), var(--_sh, var(--lg-shadow-md));
+  }
+
   /* ---------------- Nested Glass Anti-Double-Blur Guard ---------------- */
   :where(.lg-panel, .lg-elevated, .lg-floating, .lg-nav, .lg-modal)
     :where(.lg-panel, .lg-elevated, .lg-floating, .lg-toolbar) {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--lg-bg-inset);
+  }
+  :where(.lg-panel, .lg-elevated, .lg-floating, .lg-nav, .lg-modal) .lg-btn {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
@@ -356,7 +394,8 @@
   .lg-toolbar,
   .lg-menu,
   .lg-modal,
-  .lg-backdrop {
+  .lg-backdrop,
+  .lg-btn {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -466,11 +505,17 @@
   .lg-btn:active {
     transform: none;
   }
+  .lg-btn:active:not(:disabled) {
+    filter: none;
+  }
 }
 
 :root[data-nova-motion='reduced'] .lg-interactive:hover,
 :root[data-nova-motion='reduced'] .lg-btn:active {
   transform: none;
+}
+:root[data-nova-motion='reduced'] .lg-btn:active:not(:disabled) {
+  filter: none;
 }
 
 /* ---------------- Forced Colors (Windows High Contrast) ---------------- */
@@ -487,6 +532,9 @@
   .lg-input {
     border: 1px solid CanvasText;
     box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    filter: none;
   }
   .lg-specular::after {
     display: none;
@@ -534,8 +582,8 @@
 
 :root { --lg-blur-lens: 4px; }
 :root :is([data-glass='balanced'], [data-glass='ultra']) {
-  -webkit-backdrop-filter: blur(var(--lg-blur-lens)) saturate(var(--lg-saturate-md));
-  backdrop-filter: blur(var(--lg-blur-lens)) saturate(var(--lg-saturate-md)) var(--lg-lens);
+  -webkit-backdrop-filter: blur(var(--lg-blur-lens)) saturate(var(--lg-saturate-md)) brightness(1.03);
+  backdrop-filter: blur(var(--lg-blur-lens)) saturate(var(--lg-saturate-md)) brightness(1.03) var(--lg-lens);
 }
 :root [data-glass='lite'], :root .nova-app .nova-mobile-bar {
   -webkit-backdrop-filter: none;

@@ -14,6 +14,7 @@
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../app/theme';
+import { useAutoPerformance } from '../../performance/AutoPerformance';
 
 export type OrbState = 'idle' | 'thinking' | 'listening' | 'generating';
 
@@ -42,7 +43,13 @@ export default function NovaOrb({
 }) {
   const { t } = useTranslation();
   const { reducedMotion } = useTheme();
+  const { level } = useAutoPerformance();
   const active = state === 'thinking' || state === 'generating';
+  /* The four drifting blobs are the orb's most expensive paint (four large
+   * blurred, continuously animated fields). On a site-wide eco level they
+   * collapse to one static field behind the same glass shell; on lite, two.
+   * The orb, its states and its accessible label are unchanged. */
+  const blobs = level === 'eco' ? ['a'] : level === 'lite' ? ['a', 'b'] : ['a', 'b', 'c', 'd'];
 
   return (
     <motion.div
@@ -55,10 +62,9 @@ export default function NovaOrb({
       transition={{ type: 'spring', stiffness: 140, damping: 18, mass: 0.6 }}
     >
       <span className="nova-orb__halo" aria-hidden="true" />
-      <span className="nova-orb__blob nova-orb__blob--a" aria-hidden="true" />
-      <span className="nova-orb__blob nova-orb__blob--b" aria-hidden="true" />
-      <span className="nova-orb__blob nova-orb__blob--c" aria-hidden="true" />
-      <span className="nova-orb__blob nova-orb__blob--d" aria-hidden="true" />
+      {blobs.map((blob) => (
+        <span key={blob} className={`nova-orb__blob nova-orb__blob--${blob}`} aria-hidden="true" />
+      ))}
       <span className="nova-orb__glass" aria-hidden="true" />
       <span className="nova-orb__shine" aria-hidden="true" />
       <span className="nova-orb__ring" aria-hidden="true" />

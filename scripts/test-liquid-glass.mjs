@@ -11,7 +11,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { baseQuality, displacement, frameBudget, MAP_HEIGHT, MAP_WIDTH } from '../src/ui/glass/optics.ts';
+import { baseQuality, displacement, dispersionFor, DISPERSION_SHARE, frameBudget, fresnel, GLASS_IOR, MAP_HEIGHT, MAP_WIDTH, REFRACTION_PROFILES, refractionScale } from '../src/ui/glass/optics.ts';
 import { GlassLens } from '../src/ui/glass/GlassLens.tsx';
 import { onPerformanceMode, readSavedUserMode, saveUserMode } from '../src/hooks/performanceMode.ts';
 
@@ -184,6 +184,63 @@ test('the displacement field is neutral inside, curved at capsule corners and st
   }
   const large = displacement(8192, 4320, true);
   assert.equal(large.pixels.byteLength, MAP_WIDTH * MAP_HEIGHT * 4);
+});
+
+test('refraction follows the surface thickness and the shared glass IOR', () => {
+  // Thin controls refract less than a tall header; nothing melts or warps.
+  assert.ok(refractionScale(120, 36) < refractionScale(1200, 68));
+  assert.ok(refractionScale(120, 36) >= 8);
+  assert.ok(refractionScale(4000, 4000) <= 26);
+  assert.equal(GLASS_IOR, 1.46);
+  // Schlick Fresnel: ~F0 head-on, a mirror at grazing angles, monotonic.
+  const f0 = ((GLASS_IOR - 1) / (GLASS_IOR + 1)) ** 2;
+  assert.ok(Math.abs(fresnel(1) - f0) < 1e-9);
+  assert.equal(fresnel(0), 1);
+  assert.ok(fresnel(0.9) < fresnel(0.4) && fresnel(0.4) < fresnel(0.1));
+  assert.ok(fresnel(2) === fresnel(1) && fresnel(-1) === fresnel(0), 'out-of-range normals clamp');
+  // Dispersion is a fixed share of the bend, zero when nothing bends.
+  assert.equal(dispersionFor(0), 0);
+  assert.ok(Math.abs(dispersionFor(20) - 20 * DISPERSION_SHARE) < 1e-9);
+});
+
+test('the bend concentrates at the rim, stays flat in the centre, and encodes dispersion', () => {
+  const { w, h, pixels } = displacement(240, 60, true);
+  const at = (x, y) => [...pixels.slice(4 * (y * w + x), 4 * (y * w + x) + 3)];
+  assert.deepEqual(at(w / 2, h / 2), [128, 128, 128], 'flat centre: no bend, no colour split');
+  const rim = at(0, h / 2);
+  assert.ok(rim[2] > 250, 'rim encodes near-maximum bend strength in blue');
+  // Halfway into the band the spherical-cap profile bends less than a linear
+  // ramp would: refraction gathers at the edge, like a real lens surface.
+  const bandMid = at(Math.round(w / 2), 3);
+  assert.ok(bandMid[2] > 128 && bandMid[2] < rim[2], 'bend grows towards the rim');
+});
+
+test('the adapted liquid profile bends harder over a thinner rim, frosted stays calm', () => {
+  const { liquid, hybrid, frosted } = REFRACTION_PROFILES;
+  // The Studio preset asked for factor 3.76 / dispersion 10.8: both are
+  // adapted down, but liquid must still out-bend and out-split the house
+  // tuning, and never exceed its hard cap on any surface size.
+  assert.ok(liquid.strength > hybrid.strength && liquid.strength < 3.76);
+  assert.ok(liquid.dispersion > hybrid.dispersion && liquid.dispersion < 1);
+  assert.ok(liquid.band < hybrid.band, 'liquid rim band is thinner');
+  assert.ok(refractionScale(1284, 68, liquid) > refractionScale(1284, 68, hybrid));
+  assert.ok(refractionScale(4000, 4000, liquid) <= liquid.maxScale);
+  assert.ok(refractionScale(1284, 68, frosted) < refractionScale(1284, 68, hybrid));
+  assert.ok(Math.abs(dispersionFor(20, liquid) - 20 * liquid.dispersion) < 1e-9);
+
+  // Same pill, three materials: the centre stays neutral for all of them,
+  // and liquid's bend is still flat further into the rim than hybrid's.
+  for (const profile of [hybrid, liquid, frosted]) {
+    const { w, h, pixels } = displacement(240, 60, true, profile);
+    const at = (x, y) => [...pixels.slice(4 * (y * w + x), 4 * (y * w + x) + 3)];
+    assert.deepEqual(at(w / 2, h / 2), [128, 128, 128]);
+  }
+  const bendAt = (profile, y) => {
+    const { w, pixels } = displacement(240, 60, true, profile);
+    return pixels[4 * (y * w + Math.round(w / 2)) + 2];
+  };
+  assert.ok(bendAt(liquid, 2) <= bendAt(hybrid, 2), 'liquid bend starts later (thinner, sharper rim)');
+  assert.ok(bendAt(liquid, 0) >= 250, 'liquid rim still reaches full bend');
 });
 
 test('glass downgrades under sustained frame pressure but ignores isolated stalls', () => {
