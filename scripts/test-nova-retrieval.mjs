@@ -153,6 +153,9 @@ test('device retrieval applies the cap after filtering for Star Library records'
 test('concept bridges support Sinhala and Tamil queries against English notes', () => {
   const sources = [record('lunar', 'Lunar guide', 'Moon phases change through the month. The Moon orbits Earth.')];
 
+  assert.equal(retrieveDeviceLibrary('චන්ද්‍රයා', sources)[0]?.id, 'lunar');
+  assert.equal(retrieveDeviceLibrary('චන්ද්රයා', sources)[0]?.id, 'lunar');
+  assert.equal(retrieveDeviceLibrary('விண்மீன் மண்டலம்', [record('milky', 'Galaxy', 'Milky Way')])[0]?.id, 'milky');
   assert.equal(retrieveDeviceLibrary('සඳ ගැන කියන්න', sources)[0]?.id, 'lunar');
   assert.equal(retrieveDeviceLibrary('நிலா பற்றி சொல்லுங்கள்', sources)[0]?.id, 'lunar');
 });

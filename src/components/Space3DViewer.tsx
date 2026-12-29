@@ -2,10 +2,7 @@ import React, { Suspense, useState } from 'react';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import ErrorBoundary from '../ui/ErrorBoundary';
 import { SupportedLanguage } from '../i18n/translations';
-import CelestialLab3D from './CelestialLab3D.jsx';
-import ARStarMap from './ARStarMap.jsx';
 import LightweightEarthFallback from './LightweightEarthFallback';
-import SpacecraftViewer from './spacecraft/SpacecraftViewer';
 import { useDevicePerformance } from '../hooks/useDevicePerformance';
 import {
   Compass,
@@ -20,6 +17,9 @@ import {
   Zap,
 } from 'lucide-react';
 
+const CelestialLab3D = lazyWithRetry(() => import('./CelestialLab3D.jsx'));
+const ARStarMap = lazyWithRetry(() => import('./ARStarMap.jsx'));
+const SpacecraftViewer = lazyWithRetry(() => import('./spacecraft/SpacecraftViewer'));
 const ARPlanetViewer = lazyWithRetry(() =>
   import('./ARPlanetViewer.jsx').then((m) => ({ default: m.ARPlanetViewer }))
 );
@@ -185,6 +185,8 @@ const LAB_COPY = {
     si: 'Battery Saver සක්‍රීයයි (සම්පූර්ණ 3D අරඹන්න)',
     ta: 'பேட்டரி சேமிப்பு (முழு 3D-ஐ இயக்குக)',
   },
+  sections: { en: '3D Space Lab sections', si: 'ත්‍රිමාණ අභ්‍යවකාශ විද්‍යාගාරයේ කොටස්', ta: '3D விண்வெளி ஆய்வகப் பிரிவுகள்' },
+  loading: { en: 'Loading view…', si: 'දසුන පූරණය වෙමින්…', ta: 'காட்சி ஏற்றப்படுகிறது…' },
   loadingAr: {
     en: 'Loading AR Room Projector…',
     si: 'AR කාමර දර්ශකය පූරණය වෙමින්…',
@@ -194,6 +196,7 @@ const LAB_COPY = {
 
 export const Space3DViewer: React.FC<Space3DViewerProps> = React.memo(({ lang }) => {
   const directAR = typeof location !== 'undefined' && location.pathname.replace(/\/$/, '') === '/explore/ar';
+  const panelId = React.useId();
   const [labMode, setLabMode] = useState<LabMode>(directAR ? 'ar' : 'planets');
   const [showGuide, setShowGuide] = useState<boolean>(!directAR);
   const changeMode = (next: LabMode, modelId?: string) => {
@@ -207,12 +210,23 @@ export const Space3DViewer: React.FC<Space3DViewerProps> = React.memo(({ lang })
   };
 
   const {
+    hardwareReady,
+    supportsWebGL,
     isOptimizedModeActive,
     reason,
     cores,
     memoryGB,
     setUserMode,
   } = useDevicePerformance();
+
+  const fallback = (
+    <LightweightEarthFallback lang={lang} hardwareReason={reason} cores={cores} memoryGB={memoryGB} onLaunchFull3D={supportsWebGL ? () => setUserMode('high') : undefined} />
+  );
+  const loading = (
+    <p role="status" className="surface p-10 text-center text-sm">
+      {labMode === 'ar' ? LAB_COPY.loadingAr[lang] : LAB_COPY.loading[lang]}
+    </p>
+  );
 
   return (
     <div className="w-full space-y-6">
@@ -239,7 +253,9 @@ export const Space3DViewer: React.FC<Space3DViewerProps> = React.memo(({ lang })
                   ? 'bg-emerald-500/20 text-signal border-emerald-500/40 hover:bg-emerald-500/30'
                   : 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40 hover:bg-cyan-500/30'
               }`}
-              title="Switch between Full Interactive 3D and Battery Saver Lite mode"
+              disabled={!hardwareReady || !supportsWebGL}
+              aria-pressed={isOptimizedModeActive}
+              title={isOptimizedModeActive ? LAB_COPY.perfFull[lang] : LAB_COPY.perfEco[lang]}
             >
               {isOptimizedModeActive ? (
                 <>
@@ -256,6 +272,7 @@ export const Space3DViewer: React.FC<Space3DViewerProps> = React.memo(({ lang })
 
             <button
               type="button"
+              aria-expanded={showGuide}
               onClick={() => setShowGuide((prev) => !prev)}
               className="px-3 py-1.5 rounded-[10px] border border-line bg-surface/65 hover:border-cyan-400/40 text-xs font-semibold text-ink-2 hover:text-ink transition cursor-pointer"
             >
@@ -295,7 +312,24 @@ export const Space3DViewer: React.FC<Space3DViewerProps> = React.memo(({ lang })
         <div
           className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
           role="tablist"
-          aria-label="3D Space Lab sections"
+          tabIndex={-1}
+          aria-label={LAB_COPY.sections[lang]}
+          onKeyDown={(event) => {
+            const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+            const current = tabs.indexOf(event.target as HTMLButtonElement);
+            if (current < 0) return;
+            // Move focus only. Loading a scene or starting AR needs explicit activation.
+            let next: number;
+            switch (event.key) {
+              case 'ArrowRight': case 'ArrowDown': next = (current + 1) % tabs.length; break;
+              case 'ArrowLeft': case 'ArrowUp': next = (current + tabs.length - 1) % tabs.length; break;
+              case 'Home': next = 0; break;
+              case 'End': next = tabs.length - 1; break;
+              default: return;
+            }
+            event.preventDefault();
+            tabs[next].focus();
+          }}
         >
           {LAB_COPY.modes.map((mode) => {
             const Icon = mode.icon;
@@ -305,6 +339,9 @@ export const Space3DViewer: React.FC<Space3DViewerProps> = React.memo(({ lang })
                 key={mode.id}
                 type="button"
                 role="tab"
+                id={panelId + '-' + mode.id}
+                aria-controls={panelId}
+                tabIndex={active ? 0 : -1}
                 aria-selected={active}
                 onClick={() => changeMode(mode.id)}
                 className={`group flex flex-col items-start gap-2 rounded-2xl border p-4 text-left transition cursor-pointer ${
@@ -345,61 +382,21 @@ export const Space3DViewer: React.FC<Space3DViewerProps> = React.memo(({ lang })
         </div>
       </div>
 
-      {/* 3. Active Interactive Experience (One clear viewport at a time — no duplicate stacked 3D boxes!) */}
-      {labMode === 'starmap' ? (
-        <ErrorBoundary
-          fallback={
-            <LightweightEarthFallback lang={lang} hardwareReason={reason} cores={cores} memoryGB={memoryGB} onLaunchFull3D={() => setUserMode('high')} />
-          }
-        >
-          <ARStarMap lang={lang} />
-        </ErrorBoundary>
-      ) : labMode === 'ar' ? (
-        <ErrorBoundary
-          fallback={
-            <LightweightEarthFallback lang={lang} hardwareReason={reason} cores={cores} memoryGB={memoryGB} onLaunchFull3D={() => setUserMode('high')} />
-          }
-        >
-          <Suspense
-            fallback={
-              <div
-                className="surface flex flex-col items-center gap-3 p-10 text-center"
-                role="status"
-                aria-live="polite"
-              >
-                <span className="h-8 w-8 animate-spin rounded-full border-2 border-cyan-500/25 border-t-cyan-400" />
-                <p className="text-xs font-mono text-ink-3">{LAB_COPY.loadingAr[lang]}</p>
-              </div>
-            }
-          >
-            <ARPlanetViewer lang={lang} />
+      <div role="tabpanel" id={panelId} aria-labelledby={panelId + '-' + labMode} tabIndex={0}>
+        <ErrorBoundary key={labMode} fallback={fallback}>
+          <Suspense fallback={loading}>
+            {labMode === 'starmap' ? (
+              <ARStarMap lang={lang} />
+            ) : labMode === 'ar' ? (
+              <ARPlanetViewer lang={lang} />
+            ) : labMode === 'spacecraft' ? (
+              <SpacecraftViewer lang={lang} onOpenArRoom={modelId => changeMode('ar', modelId)} />
+            ) : !hardwareReady ? loading : isOptimizedModeActive ? fallback : (
+              <CelestialLab3D lang={lang} />
+            )}
           </Suspense>
         </ErrorBoundary>
-      ) : labMode === 'spacecraft' ? (
-        <ErrorBoundary
-          fallback={
-            <LightweightEarthFallback lang={lang} hardwareReason={reason} cores={cores} memoryGB={memoryGB} onLaunchFull3D={() => setUserMode('high')} />
-          }
-        >
-          <SpacecraftViewer lang={lang} onOpenArRoom={modelId => changeMode('ar', modelId)} />
-        </ErrorBoundary>
-      ) : isOptimizedModeActive ? (
-        <LightweightEarthFallback
-          lang={lang}
-          hardwareReason={reason}
-          cores={cores}
-          memoryGB={memoryGB}
-          onLaunchFull3D={() => setUserMode('high')}
-        />
-      ) : (
-        <ErrorBoundary
-          fallback={
-            <LightweightEarthFallback lang={lang} hardwareReason={reason} cores={cores} memoryGB={memoryGB} onLaunchFull3D={() => setUserMode('high')} />
-          }
-        >
-          <CelestialLab3D lang={lang} />
-        </ErrorBoundary>
-      )}
+      </div>
     </div>
   );
 });

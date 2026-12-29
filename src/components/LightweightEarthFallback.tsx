@@ -1,24 +1,10 @@
 'use client';
 
-import React, { useState, useRef, useEffect, memo } from 'react';
-import { motion } from 'framer-motion';
+import React, { useState, useRef, memo } from 'react';
+import { useReducedMotion } from 'framer-motion';
 import { activateOnKey } from '../app/hooks';
 import { SupportedLanguage } from '../i18n/translations';
-import { 
-  Zap, 
-  Orbit, 
-  RotateCw, 
-  Compass, 
-  ShieldCheck, 
-  Globe2, 
-  Cpu, 
-  Layers, 
-  Sparkles, 
-  Eye, 
-  ChevronRight,
-  Info,
-  Radio
-} from 'lucide-react';
+import { Zap, Orbit, RotateCw, ChevronRight } from 'lucide-react';
 
 interface LightweightEarthFallbackProps {
   lang: SupportedLanguage;
@@ -184,7 +170,9 @@ export const LightweightEarthFallback: React.FC<LightweightEarthFallbackProps> =
   onLaunchFull3D
 }) => {
   const [selectedTarget, setSelectedTarget] = useState<CelestialTargetKey>('earth');
-  const [isRotating, setIsRotating] = useState(true);
+  const reducedMotion = useReducedMotion();
+  const [isRotating, setIsRotating] = useState(!reducedMotion);
+  const rotationLabel = lang === 'si' ? 'ආකෘතියේ භ්‍රමණය' : lang === 'ta' ? 'மாதிரியின் சுழற்சி' : 'Model rotation';
 
   // Parallax tilt state for interactive CSS motion
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
@@ -194,7 +182,7 @@ export const LightweightEarthFallback: React.FC<LightweightEarthFallbackProps> =
 
   // Mouse / Touch Parallax Handler
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!containerRef.current) return;
+    if (!containerRef.current || reducedMotion) return;
     const rect = containerRef.current.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width - 0.5) * 2; // -1 to 1
     const y = ((e.clientY - rect.top) / rect.height - 0.5) * 2; // -1 to 1
@@ -225,10 +213,14 @@ export const LightweightEarthFallback: React.FC<LightweightEarthFallbackProps> =
               </span>
             </div>
             <p className="text-xs text-ink-3 mt-0.5">
-              {lang === 'si'
-                ? 'දැනට බැටරිය ඉතිරි කරන සැහැල්ලු දසුන ක්‍රියාත්මකයි. 360° නිදහසේ කරකවා බැලීමට දකුණු පස බොත්තම ඔබන්න!'
+              {!onLaunchFull3D
+                ? (lang === 'si' ? 'මෙම උපාංගයේ WebGL නොමැති නිසා සැහැල්ලු දසුන පෙන්වයි.'
+                  : lang === 'ta' ? 'WebGL இயங்காததால் எளிய காட்சி காட்டப்படுகிறது.'
+                  : 'WebGL is unavailable. You can still explore the lightweight models.')
+                : lang === 'si'
+                ? 'දැනට බැටරිය ඉතිරි කරන සැහැල්ලු දසුන ක්‍රියාත්මකයි. 360° නිදහසේ කරකවා බැලීමට ත්‍රිමාණ දසුන සඳහා ඇති බොත්තම ඔබන්න!'
                 : lang === 'ta'
-                ? 'தற்போது பேட்டரி சேமிப்பு காட்சி இயங்குகிறது. 360° சுழற்றிப் பார்க்க வலதுபுற பொத்தானை அழுத்தவும்!'
+                ? 'தற்போது பேட்டரி சேமிப்பு காட்சி இயங்குகிறது. 360° சுழற்றிப் பார்க்க 3D பொத்தானை அழுத்தவும்!'
                 : `Using lightweight view (${hardwareReason || `${cores} CPU cores`}${memoryGB ? ` · ${memoryGB}GB RAM` : ''}). Want to freely spin & zoom in full 3D?`}
             </p>
           </div>
@@ -254,17 +246,19 @@ export const LightweightEarthFallback: React.FC<LightweightEarthFallbackProps> =
       </div>
 
       {/* 2. Target Switcher Carousel */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+      <div className="flex flex-wrap items-stretch gap-2 pb-2">
         {(Object.keys(CELESTIAL_TARGETS) as CelestialTargetKey[]).map((key) => {
           const item = CELESTIAL_TARGETS[key];
           const isSelected = selectedTarget === key;
           return (
             <button
               key={key}
+              type="button"
+              aria-pressed={isSelected}
               onClick={() => setSelectedTarget(key)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-[10px] text-xs font-semibold font-display transition-all border whitespace-nowrap cursor-pointer ${
+              className={`flex min-h-11 min-w-0 max-w-full items-center gap-2 px-3 py-2 text-left rounded-[10px] text-xs font-semibold font-display transition-all border cursor-pointer [overflow-wrap:anywhere] ${
                 isSelected
-                  ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white border-cyan-400 shadow-md shadow-cyan-600/30'
+                  ? 'bg-gradient-to-r from-cyan-800 to-blue-700 text-white border-cyan-400 shadow-md shadow-cyan-600/30'
                   : 'bg-abyss/70 text-ink-3 hover:text-ink border-line'
               }`}
             >
@@ -329,8 +323,8 @@ export const LightweightEarthFallback: React.FC<LightweightEarthFallbackProps> =
             role="button"
             tabIndex={0}
             aria-pressed={isRotating}
-            aria-label="Toggle planetary rotation"
-            title="Click to toggle planetary rotation"
+            aria-label={rotationLabel}
+            title={rotationLabel}
           >
             {/* Offline Celestial Surface Layer (bundled local NASA textures or crisp offline visuals) */}
             {target.surfaceKind === 'texture' && target.image ? (
@@ -374,7 +368,8 @@ export const LightweightEarthFallback: React.FC<LightweightEarthFallbackProps> =
               <div className="w-full h-full rounded-full bg-[radial-gradient(circle_at_35%_30%,#172554_0%,#050b16_65%,#03060e_100%)] flex items-center justify-center p-6">
                 <svg
                   viewBox="0 0 200 200"
-                  className="w-full h-full drop-shadow-[0_0_24px_rgba(245,158,11,0.45)]"
+                  className={`w-full h-full drop-shadow-[0_0_24px_rgba(245,158,11,0.45)] ${isRotating ? 'animate-spin' : ''}`}
+                  style={{ animationDuration: '75s' }}
                   aria-hidden="true"
                 >
                   {/* Five-layer diamond sunshield silhouette */}
@@ -434,12 +429,12 @@ export const LightweightEarthFallback: React.FC<LightweightEarthFallbackProps> =
           {/* Interactive Hint Indicator */}
           <div className="absolute bottom-0 flex items-center gap-1.5 px-3 py-1 rounded-full bg-abyss/70 border border-line text-[10px] font-mono text-ink-3">
             <RotateCw className="w-3 h-3 text-cyan-400" />
-            <span>Interactive CSS Parallax • Tilt device or hover mouse</span>
+            <span>{rotationLabel}</span>
           </div>
         </div>
 
         {/* Right: Live Telemetry Readout & Celestial Facts */}
-        <div className="relative z-10 flex-1 max-w-lg space-y-5">
+        <div className="relative z-10 w-full min-w-0 flex-1 max-w-lg space-y-5 [overflow-wrap:anywhere]">
           <div>
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono text-[10px] uppercase font-bold tracking-wider">
               {target.type[lang] || target.type.en}
@@ -494,7 +489,7 @@ export const LightweightEarthFallback: React.FC<LightweightEarthFallbackProps> =
           </div>
 
           {/* Surface Temperature & State */}
-          <div className="p-3 rounded-[10px] bg-abyss/60 border border-line flex items-center justify-between text-xs font-mono">
+          <div className="p-3 rounded-[10px] bg-abyss/60 border border-line flex flex-wrap items-center justify-between gap-1 text-xs font-mono">
             <span className="text-ink-3">
               {lang === 'si' ? 'මතුපිට උෂ්ණත්වය:' : lang === 'ta' ? 'மேற்பரப்பு வெப்பநிலை:' : 'Surface Temp:'}
             </span>

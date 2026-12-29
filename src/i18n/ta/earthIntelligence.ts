@@ -290,6 +290,10 @@ export const earthIntelligenceTa: EarthIntelligenceStrings = {
   earthGlobeSunReadout: 'சூரியன் நேரடியாக {{lat}} · 12:00 UTC',
   earthGlobeAriaLabel: '{{title}} — {{date}} தேதிக்கான ஊடாடும் 3D கோளம்',
 
+  earthSriLankaPlaceCount: 'தீவின் மாவட்டங்கள், காடுகள் மற்றும் கடற்கரைகளில் {{count}} இடங்கள்',
+  earthFirmsIntro: 'தேர்ந்தெடுத்த தேதிக்கான NASA FIRMS செயற்கைக்கோள் அவதானிப்புகள்',
+  earthFirmsLoading: 'NASA FIRMS தரவு பெறப்படுகிறது…',
+  earthFirmsUnavailable: 'இந்தத் தேதிக்கான NASA FIRMS தரவு கிடைக்கவில்லை.',
   earthFirmsTitle: 'தீ வெப்பப் புள்ளி கண்டறிதல்கள் (NASA FIRMS)',
   earthFirmsNotConfigured:
     'வெப்பப் புள்ளி எண்ணிக்கை கிடைக்கவில்லை: இந்த நிறுவலில் NASA FIRMS MAP_KEY அமைக்கப்படவில்லை. இந்தத் தளம் எண்ணிக்கைகளை மதிப்பிடாது.',

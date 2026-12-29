@@ -14,6 +14,8 @@ import type { Copy } from '../workspaceCopy';
 export const workspaceCopyEn: Copy = {
 
   /* ---------------------------------------------------------------- shell */
+  wsMobileWorkspace: 'Workspace',
+  wsMobileNews: 'News',
   wsMenuChat: 'NOVA Chat',
   wsMenuNews: 'Space News',
   wsMenuProjects: 'Missions',
@@ -536,7 +538,7 @@ export const workspaceCopyEn: Copy = {
 
   /* ------------------------------------------------------- AI provider status */
   wsAiProbeIntro:
-    'Checks whether this deployment can actually reach each provider. A key that is set can still be expired, out of free-tier credit, or pointed at a model it may not use.',
+    'Shows which providers are configured on the server. Only an administrator can test a live request.',
   wsAiProbeRecheck: 'Re-check',
   wsAiProbeChecking: 'Checking…',
   wsAiProbeOk: 'Working',

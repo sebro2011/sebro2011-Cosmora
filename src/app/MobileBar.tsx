@@ -2,14 +2,15 @@
  * Mobile primary bar (phones and small tablets).
  *
  * Four destinations plus "More", which opens the same drawer as the top-bar
- * menu. Explore is in the bar because it is the only fully live surface in this
- * build; the rest of the workspace is one tap deeper, never hidden.
+ * menu. Short labels keep all five controls visible on narrow phones.
  */
 import { useTranslation } from 'react-i18next';
 import { Menu } from 'lucide-react';
 import { Link } from './router';
 import type { AppRoute } from './router';
 import { findNavItem, MOBILE_NAV_IDS } from './navConfig';
+
+const shortLabels = { workspace: 'wsMobileWorkspace', news: 'wsMobileNews', explore: 'navExplore' } as const;
 
 export default function MobileBar({
   route,
@@ -34,9 +35,10 @@ export default function MobileBar({
           const Icon = item.icon;
           const active = route.name === item.route;
           return (
-            <li key={id} className="flex-1">
+            <li key={id} className="min-w-0 flex-1">
               <Link
                 to={item.href}
+                title={t(item.labelKey)}
                 aria-current={active ? 'page' : undefined}
                 className="nova-mobile-bar__item flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-lg py-1.5"
               >
@@ -45,12 +47,12 @@ export default function MobileBar({
                 >
                   <Icon size={18} strokeWidth={active ? 2.1 : 1.7} aria-hidden="true" />
                 </span>
-                <span className="max-w-full truncate text-[10.5px] font-medium">{t(item.labelKey)}</span>
+                <span className="max-w-full truncate text-[10.5px] font-medium">{id === 'chat' ? 'NOVA' : t(shortLabels[id])}</span>
               </Link>
             </li>
           );
         })}
-        <li className="flex-1">
+        <li className="min-w-0 flex-1">
           <button
             type="button"
             onClick={onOpenMenu}
@@ -62,7 +64,7 @@ export default function MobileBar({
             <span className="nova-mobile-bar__icon grid h-7 w-12 place-items-center rounded-full">
               <Menu size={18} strokeWidth={1.7} aria-hidden="true" />
             </span>
-            <span className="text-[10.5px] font-medium">{t('wsMore')}</span>
+            <span className="max-w-full truncate text-[10.5px] font-medium">{t('wsMore')}</span>
           </button>
         </li>
       </ul>

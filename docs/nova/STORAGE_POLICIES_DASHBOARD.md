@@ -32,7 +32,7 @@ pg_roles: postgres.rolcreaterole = true, but admin_option on supabase_storage_ad
 `ADMIN OPTION` on that role, so it cannot grant itself membership either. Supabase
 changes these policies through the dashboard (which talks to the storage service),
 not through `postgres` SQL. The definitions in
-`supabase/migrations/20261105_nova_workspace_storage.sql` are correct — they just
+`supabase/migrations/20261109000000_nova_workspace_storage.sql` are correct — they just
 have to be created in a context that owns the table. A recheck on 2026-12-18
 found **zero policies across `storage.objects`**. A Management API migration
 attempt returned `42501: must be owner of table objects` and rolled back; no live

@@ -10,7 +10,8 @@ const FOCUSABLE =
 
 function visibleFocusable(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((element) => {
-    if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true') return false;
+    if (element.tabIndex < 0 || element.matches(':disabled') || element.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+    if (element.ownerDocument.defaultView?.getComputedStyle(element).visibility === 'hidden') return false;
     return element.offsetWidth > 0 || element.offsetHeight > 0 || element === document.activeElement;
   });
 }
@@ -42,10 +43,11 @@ export function useFocusTrap(active: boolean, ref: RefObject<HTMLElement | null>
       }
       const first = items[0];
       const last = items[items.length - 1];
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === container)) {
+      const outside = !container.contains(document.activeElement);
+      if (event.shiftKey && (outside || document.activeElement === first || document.activeElement === container)) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (outside || document.activeElement === last)) {
         event.preventDefault();
         first.focus();
       }

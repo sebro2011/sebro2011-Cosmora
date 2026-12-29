@@ -121,9 +121,9 @@ No `delete-account` endpoint in this pass: it needs the service role, which is c
 - Quota triggers: 500 conversations, 1 000 documents, 5 000 tasks, 100 MB `knowledge_files` per user → typed `raise exception` the UI can surface.
 - `delete_my_workspace_data()` — `security definer`, `auth.uid()`-scoped, keeps the profile.
 
-`supabase/migrations/20261105_nova_workspace_storage.sql` (~60 lines): private `knowledge` bucket, policies on `storage.objects` restricted to `bucket_id = 'knowledge' and (storage.foldername(name))[1] = auth.uid()::text` for select/insert/update/delete.
+`supabase/migrations/20261109000000_nova_workspace_storage.sql` (~60 lines): private `knowledge` bucket, policies on `storage.objects` restricted to `bucket_id = 'knowledge' and (storage.foldername(name))[1] = auth.uid()::text` for select/insert/update/delete.
 
-`supabase/migrations/20261105_nova_workspace_rollback.sql` (~70 lines): documented, **destructive**, never auto-run — drops policies, triggers, functions, then tables in FK order.
+`supabase/rollback/20261105_nova_workspace_rollback.sql` (~70 lines): documented, **destructive**, never auto-run — drops policies, triggers, functions, then tables in FK order.
 
 `supabase/cosmovision.sql` is **not modified**. No `drop table` anywhere except the rollback file.
 

@@ -594,6 +594,7 @@ test('responsive shell: desktop, tablet and phone expose different affordances',
     const { cleanup } = await renderShell(phone);
     let snapshot;
     try {
+      assert.deepEqual(Array.from(bottomBar().querySelectorAll('a'), (link) => link.pathname), ['/workspace', '/chat', '/news', '/explore']);
       snapshot = {
         sidebarInDom: Boolean(sidebar()),
         // The sidebar is hidden below 768px by CSS, not by conditionally

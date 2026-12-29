@@ -34,6 +34,7 @@ export const STATIC_CAPABILITIES: EarthCapabilities = {
 };
 
 export async function fetchCapabilities(signal?: AbortSignal): Promise<EarthCapabilities> {
+  if (signal?.aborted) throw signal.reason;
   const cached = cacheGet<EarthCapabilities>('capabilities');
   if (cached) return cached.value;
 
@@ -46,6 +47,8 @@ export async function fetchCapabilities(signal?: AbortSignal): Promise<EarthCapa
     const response = await fetch('/api/earth/health', { signal: controller.signal, headers: { Accept: 'application/json' } });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
+    if (signal?.aborted) throw signal.reason;
+    if (typeof payload?.capabilities?.firmsHotspots !== 'boolean') throw new Error('Invalid capabilities');
     const capabilities: EarthCapabilities = {
       serverReachable: true,
       powerProxy: Boolean(payload?.capabilities?.powerProxy),
@@ -58,7 +61,9 @@ export async function fetchCapabilities(signal?: AbortSignal): Promise<EarthCapa
     };
     cacheSet('capabilities', capabilities, HOUR);
     return capabilities;
-  } catch {
+  } catch (error) {
+    // A cancelled view must not cache a false outage for the next reader.
+    if (signal?.aborted) throw error;
     const fallback = { ...STATIC_CAPABILITIES, checkedAt: new Date().toISOString() };
     cacheSet('capabilities', fallback, 5 * 60 * 1000);
     return fallback;
@@ -102,6 +107,10 @@ export async function fetchFirmsHotspots(
   try {
     const response = await fetch(`/api/earth/firms/hotspots?${query.toString()}`, { signal, headers: { Accept: 'application/json' } });
     const payload = (await response.json()) as FirmsHotspots;
+    if (!response.ok || payload?.ok !== true) return { ...payload, ok: false };
+    if (!Number.isSafeInteger(payload.detectionCount) || Number(payload.detectionCount) < 0) {
+      return { ok: false, code: 'invalid-count' };
+    }
     return payload;
   } catch (error) {
     if ((error as Error)?.name === 'AbortError') throw error;

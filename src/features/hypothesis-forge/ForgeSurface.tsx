@@ -292,13 +292,15 @@ export default function ForgeSurface({ onExitToChat }: { onExitToChat?: () => vo
   const tabRefs = useRef<Partial<Record<ForgeSectionId, HTMLButtonElement | null>>>({});
   const [question, setQuestion] = useState<string>(readForgeDraft);
 
+  const hasQuestionDraft = Boolean(question.trim());
+  useEffect(() => {
+    if (!hasQuestionDraft) return;
+    registerUnsavedDraft('hypothesis-forge');
+    return () => clearUnsavedDraft('hypothesis-forge');
+  }, [hasQuestionDraft]);
+
   useEffect(() => {
     const clamped = clampForgeDraft(question);
-    if (clamped.trim()) {
-      registerUnsavedDraft('hypothesis-forge');
-    } else {
-      clearUnsavedDraft('hypothesis-forge');
-    }
     try {
       if (typeof window === 'undefined') return;
       if (clamped.trim()) {
@@ -309,9 +311,6 @@ export default function ForgeSurface({ onExitToChat }: { onExitToChat?: () => vo
     } catch {
       /* sessionStorage unavailable — draft stays in memory */
     }
-    return () => {
-      clearUnsavedDraft('hypothesis-forge');
-    };
   }, [question]);
   const [followUp, setFollowUp] = useState('');
   const [interpretedQuestion, setInterpretedQuestion] = useState('');

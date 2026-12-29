@@ -279,6 +279,27 @@
   }
 }
 
+/* Narrow phones need a separate line for the route, especially in Sinhala and Tamil. */
+@media (max-width: 425px) {
+  .nova-app { --spacing-ws-topbar: 4.75rem; }
+  .nova-app .nova-topbar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-content: center;
+    row-gap: 4px;
+  }
+  .nova-topbar > nav {
+    order: -1;
+    flex: 0 0 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding-inline: .5rem;
+  }
+  .nova-topbar > nav > p { flex-shrink: 0; }
+}
+
 /* ------------------------------------------------------------------ controls */
 
 .nova-icon-btn {

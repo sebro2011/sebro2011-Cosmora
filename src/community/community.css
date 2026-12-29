@@ -106,6 +106,7 @@
   background: var(--community-control);
 }
 .community-stats dt {
+  overflow-wrap: anywhere;
   color: var(--community-muted);
   font-size: 10px;
   line-height: 1.4;
@@ -579,12 +580,12 @@
     width: 100%;
   }
   .community-feed-filters {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 3px;
+    flex-wrap: wrap;
   }
   .community-chip {
-    flex: none;
+    flex: 1 0 auto;
+    max-width: 100%;
+    min-height: 42px;
   }
   .community-sort {
     margin-left: 0;

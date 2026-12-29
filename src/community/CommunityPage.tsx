@@ -93,6 +93,7 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
   const [names, setNames] = useState<Record<string, string>>({});
   const [queue, setQueue] = useState<QueueItem[] | null>(null);
   const [loading, setLoading] = useState(true);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -119,14 +120,20 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
     try { localStorage.setItem(key, JSON.stringify(next)); setBookmarks(next); }
     catch { setMessage(t.error); }
   }
-  const hasDraft = Boolean(body.trim() || editing || reason.trim() || Object.values(commentDraft).some(v => v.trim()));
+  const hasDraft = Boolean(body.trim() || editing || (reporting && reason.trim()) || Object.values(commentDraft).some(v => v.trim()));
   useEffect(() => {
     if (!hasDraft) return;
     registerUnsavedDraft('community-post');
     return () => clearUnsavedDraft('community-post');
   }, [hasDraft]);
 
-  useEffect(() => { let alive = true; void getWorkspaceClient().then(c => { if (alive) setClient(c); }).catch(() => { if (alive) { setLoading(false); setUnavailable(true); } }); return () => { alive = false; }; }, []);
+  useEffect(() => {
+    let alive = true;
+    void getWorkspaceClient()
+      .then(c => { if (alive) setClient(c); })
+      .catch(() => { if (alive) { setLoading(false); setUnavailable(true); } });
+    return () => { alive = false; };
+  }, [connectionAttempt]);
   // Derive the id once: the dependency array can only name primitives, and the
   // body only needs *whether* there is a user (for likes and the review queue).
   const userId = auth.user?.id ?? null;
@@ -168,7 +175,10 @@ export default function CommunityPage({ lang, initialDraft = '' }: { lang: Suppo
   };
   const sendPost = (e: FormEvent) => { e.preventDefault(); const value = body.trim(); if (!value || !client) return; void action(async () => { const r = await client.from('community_posts').insert({ body: value }); if (!r.error) setBody(''); return r; }, t.saved); };
   if (loading && !posts.length) return <p role="status">{t.loading}</p>;
-  if (unavailable) return <div className="surface p-6" role="alert"><p>{t.unavailable}</p><button className={`${button} mt-4`} onClick={() => { void refresh(); }}>{t.retry}</button></div>;
+  if (unavailable) return <div className="surface p-6" role="alert"><p>{t.unavailable}</p><button className={`${button} mt-4`} onClick={() => {
+    if (client) void refresh();
+    else { setLoading(true); setUnavailable(false); setConnectionAttempt(n => n + 1); }
+  }}>{t.retry}</button></div>;
   return <div className="community-page">
     <section className="community-overview" aria-label={ui.eyebrow}>
       <div className="community-overview__copy">

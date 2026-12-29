@@ -13,6 +13,9 @@
  * Run: node --import tsx --test --test-force-exit scripts/test-hygiene.mjs
  */
 import test from 'node:test';
+import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
@@ -170,4 +173,21 @@ test('the full test chain reaches every suite, directly or through another scrip
   const suites = Object.keys(scripts).filter((name) => /^test:/.test(name) && name !== 'test');
   const unreached = suites.filter((name) => !manual.has(name) && !reached.has(name));
   assert.deepEqual(unreached, [], `suites exist but npm test never reaches them: ${unreached.join(', ')}`);
+});
+
+test('deployment checks reject access challenges and unrelated HTML even on HTTP 200', async (t) => {
+  const server = createServer((req, res) => {
+    const json = req.url.endsWith('/config');
+    res.writeHead(json ? 429 : 200, { 'content-type': json ? 'application/json' : 'text/html' });
+    res.end(json ? '{"error":"challenge"}' : '<html><body>Checking browser</body></html>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  await assert.rejects(promisify(execFile)(process.execPath, ['scripts/check-deployment.mjs', base]), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stdout, /access-blocked/);
+    assert.match(error.stdout, /invalid-response/);
+    return true;
+  });
 });

@@ -103,10 +103,23 @@ test('Space3DViewer renders 3-step guide, keeps all 4 mode tabs visible in Batte
   const tabs = mainTablist.querySelectorAll('[role="tab"]');
   assert.equal(tabs.length, 4, 'all 4 main section cards must remain visible even when WebGL/Eco fallback is active');
 
+  assert.equal(tabs[0].getAttribute('aria-controls'), host.querySelector('[role="tabpanel"]').id);
+  tabs[0].focus();
+  tabs[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assert.equal(document.activeElement, tabs[1]);
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true', 'focus alone does not start a scene');
+  const waitForView = async (pattern) => {
+    const deadline = Date.now() + 5000;
+    while (!pattern.test(host.textContent) && Date.now() < deadline) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    }
+  };
+
   // Switch to Mode 2: NASA Spacecraft
   await act(async () => {
     tabs[1].click();
   });
+  await waitForView(/What does this spacecraft/);
   assert.match(host.textContent, /What does this spacecraft do\?/);
   assert.match(host.textContent, /Parts you can spot as you spin the 3D model/);
   assert.match(host.textContent, /football field/i);
@@ -115,6 +128,7 @@ test('Space3DViewer renders 3-step guide, keeps all 4 mode tabs visible in Batte
   await act(async () => {
     tabs[2].click();
   });
+  await waitForView(/360° Sky Star Map/);
   const starHeading = Array.from(host.querySelectorAll('h2')).find((el) =>
     el.textContent.includes('360°'),
   );

@@ -57,7 +57,8 @@ function defaultStorage(): StorageReader | null {
 
 function normaliseUtcIso(value: unknown): string | null {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-    return new Date(value).toISOString();
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
   }
   if (typeof value === 'string' && value.trim()) {
     const ms = Date.parse(value);

@@ -138,6 +138,9 @@ export default defineConfig(({ mode }) => {
             'assets/react-three-fiber*.js',
             'assets/proceduralTextures-*.js',
             'assets/CelestialLab3D-*.js',
+            'assets/CinematicPostprocessing-*.js',
+            'assets/spacecraftCatalog-*.js',
+            'assets/shaders-*.js',
             'assets/SpaceLab3D-*.js',
             'assets/ARStarMap-*.js',
             'assets/ARPlanetViewer-*.js',
@@ -182,9 +185,9 @@ export default defineConfig(({ mode }) => {
             'assets/SpaceQuizModule-*.js',
             'assets/SmartSpaceQuiz-*.js',
             'assets/ImageryMap-*.js',
-            'assets/Globe3D-*.js',
+            'assets/SpacecraftViewer-*.js',
             'assets/AiEarthViewer-*.js',
-            'assets/ARPlanetViewer-*.js',
+            'assets/RealityScene3D-*.js',
           ],
           runtimeCaching: [
             {
@@ -208,6 +211,7 @@ export default defineConfig(({ mode }) => {
                 url.pathname === '/api/earth/analyst' ||
                 url.pathname.startsWith('/api/earth/firms') ||
                 url.pathname.startsWith('/api/nova/') ||
+                url.pathname.startsWith('/api/life/') ||
                 url.pathname.startsWith('/api/workspace/') ||
                 url.pathname.startsWith('/api/community/') ||
                 url.pathname.startsWith('/api/guardian/') ||
@@ -283,13 +287,14 @@ export default defineConfig(({ mode }) => {
               }
             },
             {
-              urlPattern: ({ url }) => 
+              urlPattern: ({ url }) => url.origin === self.location.origin && (
                 url.pathname.startsWith('/api/iss') ||
                 url.pathname.startsWith('/api/epic') ||
                 url.pathname.startsWith('/api/asteroids') ||
                 url.pathname.startsWith('/api/exoplanets') ||
                 url.pathname.startsWith('/api/nasa-archive') ||
-                url.pathname.startsWith('/api/missions'),
+                url.pathname.startsWith('/api/missions')
+              ),
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'nasa-mission-telemetry',
@@ -298,7 +303,7 @@ export default defineConfig(({ mode }) => {
                   maxAgeSeconds: 60 * 60 * 24 * 14 // 14 days
                 },
                 cacheableResponse: {
-                  statuses: [0, 200]
+                  statuses: [200]
                 }
               }
             },

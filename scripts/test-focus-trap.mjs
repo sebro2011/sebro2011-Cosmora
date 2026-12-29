@@ -65,9 +65,13 @@ test('the trap keeps Tab inside an open panel and restores focus when it closes'
         React.createElement(
           'div',
           { id: 'panel', ref },
+          React.createElement('button', { tabIndex: -1 }, 'programmatic only'),
+          React.createElement('div', { hidden: true }, React.createElement('button', {}, 'hidden')),
+          React.createElement('div', { inert: true }, React.createElement('button', {}, 'inert')),
           React.createElement('button', { id: 'first' }, 'first'),
           React.createElement('button', { id: 'middle' }, 'middle'),
           React.createElement('button', { id: 'last' }, 'last'),
+          React.createElement('button', { style: { visibility: 'hidden' } }, 'invisible'),
         ),
       );
     }
@@ -95,6 +99,10 @@ test('the trap keeps Tab inside an open panel and restores focus when it closes'
 
     // Opening moves focus to the first control inside the panel.
     assert.equal(document.activeElement.id, 'first', 'focus must move into the panel');
+
+    document.getElementById('outside').focus();
+    document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    assert.equal(document.activeElement.id, 'first', 'Tab recovers focus from outside the dialog');
 
     // Tab from the last control wraps to the first instead of leaving.
     const panel = document.getElementById('panel');

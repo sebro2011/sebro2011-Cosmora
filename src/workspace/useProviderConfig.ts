@@ -49,9 +49,17 @@ export function useProviderConfig(enabled = true): {
   const [thinking, setThinking] = useState<ThinkingCatalogue | null>(cached?.thinking ?? null);
 
   useEffect(() => {
-    if (!enabled || cached) return;
+    if (!enabled) return;
+    if (cached) {
+      setProviders(cached.providers);
+      setThinking(cached.thinking);
+      setStatus('ready');
+      return;
+    }
+    setStatus('loading');
     const controller = new AbortController();
     let mounted = true;
+    const timeout = setTimeout(() => controller.abort(), 10_000);
 
     fetch('/api/nova/config', {
       headers: { Accept: 'application/json' },
@@ -61,6 +69,9 @@ export function useProviderConfig(enabled = true): {
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error('config-unavailable'))))
       .then((payload) => {
         if (!mounted) return;
+        if (!['auto', 'local', 'gemini', 'openrouter', 'arena'].every((key) => typeof payload?.providers?.[key] === 'boolean')) {
+          throw new Error('invalid provider configuration');
+        }
         const next: ProviderAvailability = {
           auto: payload?.providers?.auto === true,
           local: payload?.providers?.local === true,
@@ -74,13 +85,14 @@ export function useProviderConfig(enabled = true): {
         setThinking(catalogue);
         setStatus('ready');
       })
-      .catch((error) => {
-        if (!mounted || error?.name === 'AbortError') return;
-        setStatus('error');
-      });
+      .catch(() => {
+        if (mounted) setStatus('error');
+      })
+      .finally(() => clearTimeout(timeout));
 
     return () => {
       mounted = false;
+      clearTimeout(timeout);
       controller.abort();
     };
   }, [enabled]);

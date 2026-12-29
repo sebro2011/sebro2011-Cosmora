@@ -81,7 +81,7 @@ export default function MobileDrawer({ open, route, onClose }: MobileDrawerProps
         className="lg-elevated nova-drawer absolute inset-y-0 left-0 z-10 flex w-[min(88vw,20rem)] flex-col border-r border-ws-line bg-ws-surface shadow-[var(--ws-shadow-2)]"
       >
         <div className="flex h-14 items-center justify-between gap-2 border-b border-ws-line px-3">
-          <Link to="/" className="rounded-lg" onClick={onClose} aria-label="NOVA AI Space Science — Home">
+          <Link to="/" className="rounded-lg" onClick={onClose} aria-label={`NOVA AI Space Science — ${t('navHome')}`}>
             <NovaWordmark />
           </Link>
           <button
@@ -105,7 +105,6 @@ export default function MobileDrawer({ open, route, onClose }: MobileDrawerProps
           <Link to="/chat" onClick={onClose} className="nova-btn nova-btn--primary mb-3 w-full">
             <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
             {t('wsNewChat')}
-            <span className="nova-nav-item__flag">3D</span>
           </Link>
 
           {navSections()
@@ -185,12 +184,11 @@ export default function MobileDrawer({ open, route, onClose }: MobileDrawerProps
                 const Icon = item.icon;
                 return (
                   <li key={item.id}>
-                    <Link to={item.href} onClick={onClose} className={linkClass}>
+                    <Link to={item.href} onClick={onClose} className={linkClass} aria-current={route.name === item.route ? 'page' : undefined}>
                       <span className="nova-nav-item__icon" aria-hidden="true">
                         <Icon size={17} strokeWidth={1.75} />
                       </span>
                       <span className="nova-nav-item__label">{t(item.labelKey)}</span>
-                      <span className="nova-nav-item__flag">{item.phase}</span>
                     </Link>
                   </li>
                 );

@@ -2,13 +2,13 @@
 /**
  * Deployment probe: is this deployment serving the app and the AI config route?
  *
- * The workspace has no server-side data config any more — it runs on this
- * device — so there are only two answers worth checking:
+ * Check both the HTTP status and the public contract. An access challenge
+ * can have the expected content type without ever reaching the application.
  *
  *   /api/nova/config   the provider config the AI surfaces read
  *   /                the app shell
  *
- * Run it against the site (it needs network; this sandbox has none):
+ * Run it against the site or a local production server:
  *
  *   npm run check:deployment -- https://your-app.vercel.app
  */
@@ -37,8 +37,16 @@ const VERDICTS = {
     meaning: 'The function started and crashed (5xx).',
     next: 'Open the deployment logs in Vercel → Functions; a missing or malformed env var is the usual cause.',
   },
+  'access-blocked': {
+    meaning: 'The host denied or rate-limited this request. App health is unverified.',
+    next: 'Check access settings and rate limits, then repeat the check from an authorized client.',
+  },
+  'http-error': {
+    meaning: 'The host returned a non-success status.',
+    next: 'Inspect the route and status before treating this deployment as healthy.',
+  },
   'invalid-response': {
-    meaning: 'The request was answered with the wrong content type (usually the app shell instead of JSON).',
+    meaning: 'The response did not match the COSMORA shell or NOVA configuration.',
     next: 'The rewrite fell through to index.html — confirm the function exists in this deployment and that the request path starts with /api/.',
   },
   unreachable: {
@@ -51,7 +59,10 @@ async function probe({ path, expect }) {
   const url = base + path;
   const started = Date.now();
   try {
-    const response = await fetch(url, { headers: { Accept: expect === 'json' ? 'application/json' : 'text/html' } });
+    const response = await fetch(url, {
+      headers: { Accept: expect === 'json' ? 'application/json' : 'text/html' },
+      signal: AbortSignal.timeout(15_000),
+    });
     const contentType = response.headers.get('content-type') || '';
     const text = await response.text();
     const elapsed = Date.now() - started;
@@ -59,26 +70,29 @@ async function probe({ path, expect }) {
     let verdict = 'ok';
     if (response.status === 404) verdict = 'route-missing';
     else if (response.status >= 500) verdict = 'server-error';
+    else if ([401, 403, 429].includes(response.status)) verdict = 'access-blocked';
+    else if (!response.ok) verdict = 'http-error';
     else if (expect === 'json' && !contentType.includes('json')) verdict = 'invalid-response';
-    else if (expect === 'html' && !/text\/html/.test(contentType)) verdict = 'invalid-response';
+    else if (expect === 'html' && (!/text\/html/i.test(contentType) || !/<div\b[^>]*\bid=["']root["']/i.test(text))) verdict = 'invalid-response';
     else if (expect === 'json') {
       try {
-        JSON.parse(text);
+        const providers = JSON.parse(text)?.providers;
+        if (!['auto', 'local', 'arena', 'openrouter', 'gemini'].every(key => typeof providers?.[key] === 'boolean')) {
+          verdict = 'invalid-response';
+        }
       } catch {
         verdict = 'invalid-response';
       }
     }
 
-    return { path, url, status: response.status, contentType, elapsed, verdict, body: text.slice(0, 240) };
-  } catch (error) {
+    return { path, status: response.status, contentType, elapsed, verdict };
+  } catch {
     return {
       path,
-      url,
       status: 0,
       contentType: '',
       elapsed: Date.now() - started,
       verdict: 'unreachable',
-      body: error instanceof Error ? error.message : String(error),
     };
   }
 }
@@ -92,7 +106,6 @@ for (const endpoint of ENDPOINTS) {
   console.log(`\n${result.path}`);
   console.log(`  status       ${result.status || '(no response)'} in ${result.elapsed}ms`);
   console.log(`  content-type ${result.contentType || '(none)'}`);
-  console.log(`  body         ${result.body || '(empty)'}`);
   const verdict = VERDICTS[result.verdict];
   console.log(`  verdict      ${result.verdict} — ${verdict.meaning}`);
   console.log(`  next step    ${verdict.next}`);
@@ -101,9 +114,9 @@ for (const endpoint of ENDPOINTS) {
 const failed = results.filter((result) => result.verdict !== 'ok');
 console.log(`\n${'='.repeat(60)}`);
 if (failed.length === 0) {
-  console.log('Every probed endpoint is healthy. The workspace itself needs no server data call.');
+  console.log('Both the app shell and NOVA configuration passed.');
   process.exit(0);
 }
 
-console.log(`${failed.length} endpoint(s) unhealthy — see the verdicts above.`);
+console.log(`${failed.length} endpoint(s) could not be verified.`);
 process.exit(1);

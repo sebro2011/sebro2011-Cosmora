@@ -1,6 +1,38 @@
 # Test results
 
-## Latest full run: 2026-12-28 (device-only workspace), branch `arena/16a8d00c-sebro2011-cosmora`
+## Local verification on 2026-12-29
+
+The working tree is based on `main` at `710d32a`. `docs/test-results.json`
+records the suite counts and the source and script hashes for this revision.
+
+| Command | Result |
+| --- | --- |
+| `npm ci --no-audit --no-fund` | 851 packages installed from the lockfile |
+| `npm run lint` | TypeScript and ESLint passed |
+| `npm test` | **1602 pass / 0 fail / 0 skipped** across **149** test files |
+| `npm run test:python` | 107 tests passed in `COSMORA_AI_v3` with Python 3.12 |
+| `npm run build` | 154 PWA entries, 4.23 MiB. Gzip sizes were 94.4 kB for the entry, 176.5 kB for the largest chunk, 2074.8 kB for all JS and 99.7 kB for CSS. |
+| `npm run check:bundle` | `api/index.js` matches the server source |
+| `npm run audit:env -- --dist` | 75 names, 0 undocumented. The scanner detected no credentials in the browser build. |
+| `npm audit --omit=dev` | 0 reported production dependency advisories |
+| `npm run check:diagnostics` | 11/11 local checks passed |
+| `npm run test:e2e -- --strict` | Chromium passed 9 routes at 4 widths, axe checks, drawer and palette interactions, the welcome screen, APOD archive and ambient playback. |
+| `npm run test:v4:browser` | All 15 labs at 320, 390 and 1366 px. Offline reload, NOVA handoff and the non-WebGL fallback passed. |
+| `npm run test:earth-smoke` and `npm run test:stats-calibration` | All 22 render checks per locale and the statistical calibration passed. |
+
+The APOD interaction tests use a fixed image record in an isolated browser
+context. The offline test runs with the service worker active. PGlite replayed
+all forward SQL migrations in order with simulated Supabase-managed schemas.
+Compare the target project’s migration history before deploying the storage
+version change. No hosted database was modified.
+
+Both local deployment probes returned HTTP 200. Requests to the existing
+production home page and `/api/nova/config` returned HTTP 429 from this
+environment, so these tests cannot establish production availability.
+
+---
+
+## Historical run — 2026-12-28 (device-only workspace), branch `arena/16a8d00c-sebro2011-cosmora`
 
 Every row below was executed on this branch; nothing is carried over from an
 earlier run. `docs/test-results.json` holds the same numbers in machine-readable

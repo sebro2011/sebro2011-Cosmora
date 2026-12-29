@@ -74,7 +74,7 @@ import { useConversations, useThread } from './useChatData';
 import { citedSources, withCitationReferences, withUncitedNasaResults } from './citations';
 import { isDeviceClient } from '../../data/supabaseClient';
 import { readRecords } from '../modules/records';
-import { retrieveDeviceLibrary } from './retrieval';
+import { mergeEvidence, retrieveDeviceLibrary } from './retrieval';
 import { takePrompt, takeSavedSources, takeThinking } from './pendingPrompt';
 import MessageBody from './MessageBody';
 import ThinkingMenu from './ThinkingMenu';
@@ -218,17 +218,13 @@ export default function ChatSurface() {
   const [mode, setMode] = useState<'chat' | 'forge'>(() => (route.mode === 'forge' ? 'forge' : 'chat'));
   const [draft, setDraft] = useState('');
 
-  useEffect(() => {
-    if (draft.trim()) {
-      registerUnsavedDraft('nova-chat');
-    } else {
-      clearUnsavedDraft('nova-chat');
-    }
-    return () => {
-      clearUnsavedDraft('nova-chat');
-    };
-  }, [draft]);
   const [sending, setSending] = useState(false);
+  const hasChatDraft = Boolean(draft.trim()) || sending;
+  useEffect(() => {
+    if (!hasChatDraft) return;
+    registerUnsavedDraft('nova-chat');
+    return () => clearUnsavedDraft('nova-chat');
+  }, [hasChatDraft]);
   const [streamingText, setStreamingText] = useState('');
   const [includeSavedSources, setIncludeSavedSources] = useState(false);
   const [useLiveResearch, setUseLiveResearch] = useState(true);
@@ -385,7 +381,7 @@ export default function ChatSurface() {
       try {
         const savedEvidence = useSavedSources ? await retrieveEvidence(query) : [];
         const cachedNasa = groundQueryWithCachedNasa(query, undefined, 2);
-        const evidence = [...savedEvidence, ...cachedNasa.evidence].slice(0, 5);
+        const evidence = mergeEvidence(savedEvidence, cachedNasa.evidence);
         let accessToken: string | undefined;
         try {
           const sessionResult = !deviceOnly && client ? await client.auth.getSession() : null;

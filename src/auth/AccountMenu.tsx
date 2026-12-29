@@ -20,6 +20,7 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
   const menuRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const wasOpen = useRef(false);
 
   const close = useCallback(() => setOpen(false), []);
   useEscape(open, close);
@@ -37,13 +38,16 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
   useEffect(() => {
     if (open) {
       menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    } else {
+    } else if (wasOpen.current && document.activeElement === document.body) {
       buttonRef.current?.focus({ preventScroll: true });
     }
+    wasOpen.current = open;
   }, [open]);
 
   return (
-    <div className="relative" ref={menuRef}>
+    <div className="relative" ref={menuRef} onBlur={(event) => {
+      if (open && !event.currentTarget.contains(event.relatedTarget)) close();
+    }}>
       <button
         ref={buttonRef}
         type="button"
@@ -74,7 +78,7 @@ export default function AccountMenu({ compact = false }: { compact?: boolean }) 
           id={menuId}
           role="menu"
           aria-label={t('wsDeviceChip')}
-          className="absolute right-0 top-[calc(100%+0.375rem)] z-50 w-64 overflow-hidden rounded-xl border border-ws-line bg-ws-surface p-1.5"
+          className="absolute right-0 max-sm:left-1/2 max-[426px]:ml-7 max-sm:right-auto max-sm:-translate-x-1/2 top-[calc(100%+0.375rem)] z-50 w-64 overflow-hidden rounded-xl border border-ws-line bg-ws-surface p-1.5"
           style={{ boxShadow: 'var(--ws-shadow-2)' }}
         >
           <div className="px-2.5 py-2">

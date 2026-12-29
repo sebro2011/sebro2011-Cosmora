@@ -1,15 +1,4 @@
-/**
- * AI provider status (Phase 3C follow-up).
- *
- * "The AI APIs do not work" is not a diagnosis. This card asks the server one
- * question per provider — can you reach it right now, and if not, what did it
- * say? — and prints the answer. The server performs a single one-token request
- * and redacts every credential before replying, so nothing secret reaches the
- * browser.
- *
- * It is read-only on purpose: it never changes a key or a model, it only tells
- * the truth about the deployment you are looking at.
- */
+/** Public configuration only. Active provider probes require administrator credentials. */
 import { displayModelName } from '../../lib/modelLabels';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -69,30 +58,41 @@ export default function AiStatusCard() {
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const { thinking: catalogue } = useProviderConfig();
-  const mounted = useRef(true);
+  const request = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
+  useEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
   }, []);
 
   const check = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 10_000);
     setState('loading');
+    setReport(null);
     try {
-      const response = await fetch('/api/nova/diagnostics?probe=1', {
+      const response = await fetch('/api/nova/diagnostics', {
+        signal: controller.signal,
         headers: { Accept: 'application/json' },
         cache: 'no-store',
       });
       if (!response.ok) throw new Error(`status ${response.status}`);
       const payload = (await response.json()) as DiagnosticsReport;
-      if (!mounted.current) return;
+      if (request.current !== controller) return;
+      if (!payload?.providers || !ORDER.every((key) => {
+        const entry = payload.providers[key];
+        return typeof entry?.provider === 'string' && typeof entry.model === 'string'
+          && ['ok', 'error', 'configured', 'not-configured'].includes(entry.status);
+      })) throw new Error('invalid diagnostics');
       setReport(payload);
       setState('ready');
     } catch {
-      if (!mounted.current) return;
-      setState('error');
+      if (request.current === controller) setState('error');
+    } finally {
+      clearTimeout(timeout);
+      if (request.current === controller) request.current = null;
     }
   }, []);
 

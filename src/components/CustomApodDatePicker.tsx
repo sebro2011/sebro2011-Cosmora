@@ -15,6 +15,7 @@ import {
   Telescope
 } from 'lucide-react';
 import { SupportedLanguage } from '../i18n/translations';
+import { apodArchiveDay } from '../lib/apodMedia';
 import { a11yLabel } from '../lib/a11yLabels';
 
 interface CustomApodDatePickerProps {
@@ -91,14 +92,15 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [isOpen]);
 
-  const today = new Date();
-  const todayStr = today.toISOString().split('T')[0];
+  const todayStr = apodArchiveDay();
+  const today = new Date(todayStr);
+  const archiveLabel = lang === 'si' ? 'NASA APOD ඡායාරූප එකතුව' : lang === 'ta' ? 'NASA APOD காப்பகம்' : 'NASA APOD Archive';
   const minDate = new Date('1995-06-16');
 
   // Parsed selected date components
   const parsedSelected = new Date(selectedDate || todayStr);
-  const [viewYear, setViewYear] = useState<number>(parsedSelected.getFullYear() || today.getFullYear());
-  const [viewMonth, setViewMonth] = useState<number>(parsedSelected.getMonth() ?? today.getMonth());
+  const [viewYear, setViewYear] = useState<number>(parsedSelected.getUTCFullYear() || today.getUTCFullYear());
+  const [viewMonth, setViewMonth] = useState<number>(parsedSelected.getUTCMonth() ?? today.getUTCMonth());
 
   // Close when clicking outside
   useEffect(() => {
@@ -116,8 +118,8 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
     if (selectedDate) {
       const d = new Date(selectedDate);
       if (!isNaN(d.getTime())) {
-        setViewYear(d.getFullYear());
-        setViewMonth(d.getMonth());
+        setViewYear(d.getUTCFullYear());
+        setViewMonth(d.getUTCMonth());
       }
     }
   }, [selectedDate]);
@@ -140,13 +142,13 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
   };
 
   const handleNextMonth = () => {
-    const isCurrentYear = viewYear === today.getFullYear();
-    const isCurrentMonth = viewMonth === today.getMonth();
+    const isCurrentYear = viewYear === today.getUTCFullYear();
+    const isCurrentMonth = viewMonth === today.getUTCMonth();
 
     if (isCurrentYear && isCurrentMonth) return;
 
     if (viewMonth === 11) {
-      if (viewYear < today.getFullYear()) {
+      if (viewYear < today.getUTCFullYear()) {
         setViewYear(viewYear + 1);
         setViewMonth(0);
       }
@@ -178,14 +180,14 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
 
   const handleTodayJump = () => {
     onSelectDate(todayStr);
-    setViewYear(today.getFullYear());
-    setViewMonth(today.getMonth());
+    setViewYear(today.getUTCFullYear());
+    setViewMonth(today.getUTCMonth());
     setIsOpen(false);
   };
 
   // Generate years from 1995 to current
   const yearOptions: number[] = [];
-  for (let y = today.getFullYear(); y >= 1995; y--) {
+  for (let y = today.getUTCFullYear(); y >= 1995; y--) {
     yearOptions.push(y);
   }
 
@@ -197,7 +199,7 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
         ref={triggerRef}
         onClick={() => setIsOpen((open) => !open)}
         className="flex items-center gap-2.5 px-3.5 py-2 rounded-[10px] apple-liquid-glass text-xs font-semibold text-white shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98]"
-        aria-label="Select NASA APOD date"
+        aria-label={lang === 'si' ? 'NASA APOD දිනය තෝරන්න' : lang === 'ta' ? 'NASA APOD தேதியைத் தேர்வு செய்க' : 'Select NASA APOD date'}
         aria-expanded={isOpen}
         aria-controls={isOpen ? popoverId : undefined}
       >
@@ -221,7 +223,7 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
             ref={popoverRef}
             id={popoverId}
             role="region"
-            aria-label="NASA APOD Archive"
+            aria-label={archiveLabel}
             style={{ left: popoverLeft }}
             initial={{ opacity: 0, y: 8, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -234,7 +236,7 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
               <div className="flex items-center gap-2">
                 <Telescope className="w-4 h-4 text-cyan-400" />
                 <span className="font-display text-xs font-bold text-white tracking-wide">
-                  NASA APOD Archive
+                  {archiveLabel}
                 </span>
               </div>
 
@@ -260,15 +262,16 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
                 <ChevronLeft className="w-4 h-4 text-cyan-400" />
               </button>
 
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 {/* Month Dropdown */}
                 <select
+                  aria-label={lang === 'si' ? 'මාසය' : lang === 'ta' ? 'மாதம்' : 'Month'}
                   value={viewMonth}
                   onChange={(e) => setViewMonth(parseInt(e.target.value, 10))}
-                  className="bg-white/10 border border-white/20 text-white rounded-[8px] px-2 py-1 text-xs font-medium outline-none focus:border-cyan-400 cursor-pointer"
+                  className="min-w-0 bg-white/10 border border-white/20 text-white rounded-[8px] px-2 py-1 text-xs font-medium outline-none focus:border-cyan-400 cursor-pointer"
                 >
                   {MONTH_NAMES[lang]?.map((m, idx) => (
-                    <option key={idx} value={idx} disabled={viewYear === 1995 && idx < 5} className="bg-surface/60 text-white">
+                    <option key={idx} value={idx} disabled={(viewYear === 1995 && idx < 5) || (viewYear === today.getUTCFullYear() && idx > today.getUTCMonth())} className="bg-surface/60 text-white">
                       {m}
                     </option>
                   ))}
@@ -276,8 +279,14 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
 
                 {/* Year Dropdown */}
                 <select
+                  aria-label={lang === 'si' ? 'වර්ෂය' : lang === 'ta' ? 'ஆண்டு' : 'Year'}
                   value={viewYear}
-                  onChange={(e) => setViewYear(parseInt(e.target.value, 10))}
+                  onChange={(e) => {
+                    const year = Number(e.target.value);
+                    setViewYear(year);
+                    if (year === 1995) setViewMonth(Math.max(5, viewMonth));
+                    if (year === today.getUTCFullYear()) setViewMonth(Math.min(today.getUTCMonth(), viewMonth));
+                  }}
                   className="bg-white/10 border border-white/20 text-cyan-300 font-mono font-bold rounded-[8px] px-2 py-1 text-xs outline-none focus:border-cyan-400 cursor-pointer"
                 >
                   {yearOptions.map((y) => (
@@ -292,7 +301,7 @@ export const CustomApodDatePicker: React.FC<CustomApodDatePickerProps> = ({
                 type="button"
                 aria-label={a11yLabel('nextMonth', lang)}
                 onClick={handleNextMonth}
-                disabled={viewYear === today.getFullYear() && viewMonth >= today.getMonth()}
+                disabled={viewYear === today.getUTCFullYear() && viewMonth >= today.getUTCMonth()}
                 className="p-1.5 rounded-[10px] hover:bg-surface-2 text-ink-2 hover:text-ink disabled:opacity-30 disabled:cursor-not-allowed transition"
               >
                 <ChevronRight className="w-4 h-4 text-cyan-400" />

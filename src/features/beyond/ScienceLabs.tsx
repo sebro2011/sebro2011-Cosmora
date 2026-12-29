@@ -161,6 +161,7 @@ export default function ScienceLabs({ lang }: { lang: AppLanguage }) {
   }, [reducedMotion]);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
@@ -191,12 +192,14 @@ export default function ScienceLabs({ lang }: { lang: AppLanguage }) {
               <Leaf size={15} aria-hidden="true" />
               Eco
             </button>
-            <button aria-label={'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode'} onClick={toggleTheme}>
+            <button aria-label={theme === 'dark'
+              ? tr('Switch to light mode', 'ආලෝකමත් තේමාවට මාරු වන්න', 'வெளிர் பயன்முறைக்கு மாறு')
+              : tr('Switch to dark mode', 'අඳුරු තේමාවට මාරු වන්න', 'இருண்ட பயன்முறைக்கு மாறு')} onClick={toggleTheme}>
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
           </div>
         </div>
-        <nav aria-label="Science labs" className="bx-tabs labs-quicknav">
+        <nav aria-label={tr('Science labs', 'විද්‍යාගාර', 'அறிவியல் ஆய்வகங்கள்')} className="bx-tabs labs-quicknav">
           {LABS.slice(0, 5).map((lab) => {
             const Icon = labIcons[lab.slug] ?? FlaskConical;
             return (
@@ -210,7 +213,7 @@ export default function ScienceLabs({ lang }: { lang: AppLanguage }) {
             <LayoutGrid size={17} aria-hidden="true" />
             <span>{tr('All labs', 'සියලු විද්‍යාගාර', 'அனைத்து ஆய்வகங்கள்')}</span>
             <select
-              aria-label="All science labs"
+              aria-label={tr('All science labs', 'සියලු විද්‍යාගාර', 'அனைத்து ஆய்வகங்கள்')}
               value={id}
               onChange={(event) => {
                 window.location.hash = event.target.value;

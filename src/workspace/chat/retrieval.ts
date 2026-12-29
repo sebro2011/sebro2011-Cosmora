@@ -45,18 +45,18 @@ const CONCEPTS = [
 ];
 
 function tokens(value: string): string[] {
-  return (value.normalize('NFC').toLocaleLowerCase().match(TOKEN) ?? [])
+  return (value.normalize('NFC').replace(/[\u200c\u200d]/g, '').toLowerCase().match(TOKEN) ?? [])
     .filter((word) => !EN_STOPWORDS.has(word));
 }
 
 function expandedQuery(query: string): Set<string> {
-  const base = new Set(tokens(query));
+  const input = tokens(query);
+  const base = new Set(input);
+  const phrase = ' ' + input.join(' ') + ' ';
   for (const concept of CONCEPTS) {
-    const groups = [concept.en, concept.si, concept.ta];
-    if (!groups.some((group) => group.some((word) => base.has(word.toLocaleLowerCase())))) continue;
-    for (const word of groups.flat()) {
-      for (const part of tokens(word)) base.add(part);
-    }
+    const words = [...concept.en, ...concept.si, ...concept.ta].map(tokens);
+    if (!words.some((parts) => phrase.includes(' ' + parts.join(' ') + ' '))) continue;
+    for (const part of words.flat()) base.add(part);
   }
   return base;
 }
@@ -83,17 +83,18 @@ function splitChunks(text: string, size = 1_200, overlap = 180): string[] {
 function scoreText(query: Set<string>, title: string, content: string): number {
   if (query.size === 0) return 0;
   const titleTokens = new Set(tokens(title));
-  const contentTokens = tokens(content);
-  const contentSet = new Set(contentTokens);
-  let coverage = 0;
-  let titleMatches = 0;
+  const matches = new Set<string>();
   let frequency = 0;
-  for (const token of query) {
-    if (contentSet.has(token)) {
-      coverage += 1;
-      frequency += contentTokens.filter((item) => item === token).length;
+  for (const token of tokens(content)) {
+    if (query.has(token)) {
+      matches.add(token);
+      frequency += 1;
     }
-    if (titleTokens.has(token)) titleMatches += 1;
+  }
+  const coverage = matches.size;
+  let titleMatches = 0;
+  for (const token of titleTokens) {
+    if (query.has(token)) titleMatches += 1;
   }
   if (coverage === 0 && titleMatches === 0) return 0;
   return (coverage / query.size) * 5 + titleMatches * 2 + Math.min(frequency, 8) / 10;
