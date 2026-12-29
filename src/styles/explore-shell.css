@@ -65,6 +65,14 @@
   box-shadow: var(--lg-shadow-sm), inset 0 0 0 1px var(--lg-border);
   color: white;
 }
+/* Dock items are the exception: the shared liquid-glass indicator is the
+   one active capsule that springs between destinations, so the item
+   itself stays transparent and lets the capsule (and its glow) show. */
+.cosmora-dock .lg-dock__item[aria-current="page"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--lg-text);
+}
 .cosmora-header .lg-menu {
   top: calc(100% + 22px);
   border-radius: 21px;
@@ -150,8 +158,10 @@
   .cosmora-dock > div { padding: 0; }
   .cosmora-dock button { border-radius: 28px; gap: 2px; }
   .cosmora-dock button:nth-child(3) { flex-grow: 1.35; }
-  .cosmora-dock button span:first-child { max-width: 100%; height: 24px; background: none; }
-  .cosmora-dock button span:last-child { font-size: clamp(9px, 2.55vw, 11px); }
+  /* Class hooks, not span positions: the dock indicator is a span inside
+     the button now, so :first-child no longer means the icon tile. */
+  .cosmora-dock .lg-dock__icon { max-width: 100%; height: 24px; background: none; }
+  .cosmora-dock .lg-dock__label { font-size: clamp(9px, 2.55vw, 11px); }
 }
 @media (max-width: 639px) {
   .cosmora-ask, .cosmora-workspace-link { display: none; }

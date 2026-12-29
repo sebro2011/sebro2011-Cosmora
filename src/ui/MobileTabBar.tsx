@@ -17,6 +17,7 @@ import type { SupportedLanguage } from '../i18n/translations';
 import { cx } from './primitives';
 import { useBodyScrollLock, useEscape, useFocusTrap, useMediaQuery } from '../app/hooks';
 import Glass from './Glass';
+import { DockIcon, DockIndicator } from './LiquidGlassDock';
 
 const ITEMS: Array<{
   id: TabId | 'menu';
@@ -65,12 +66,15 @@ export default function MobileTabBar({
         specular
         aria-label={t('navPrimaryMobile')}
         data-nav="primary-mobile"
-        className="cosmora-dock lg-nav lg-specular fixed z-[var(--lg-z-nav)] lg:hidden"
+        className="cosmora-dock lg-dock lg-nav lg-specular fixed z-[var(--lg-z-nav)] lg:hidden"
       >
         <div className="mx-auto flex max-w-lg items-stretch justify-between px-1.5 pt-1.5">
           {ITEMS.map((item) => {
             const Icon = item.icon;
             const active = item.id !== 'menu' && activeTab === item.id;
+            // The open "More" sheet is this dock's active destination too,
+            // so the sliding capsule and icon glow follow it like any tab.
+            const lit = active || (item.id === 'menu' && menuOpen);
             return (
               <button
                 key={item.id}
@@ -78,19 +82,21 @@ export default function MobileTabBar({
                 onClick={() => (item.id === 'menu' ? setMenuOpen(true) : select(item.id))}
                 aria-current={active ? 'page' : undefined}
                 aria-label={item.labels[lang] || item.labels.en}
-                className="relative flex min-h-[48px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5"
+                className="lg-dock__item relative flex min-h-[48px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5"
               >
-                <span
+                <DockIndicator layoutId="cosmora-explore-dock-indicator" active={lit} />
+                <DockIcon
+                  active={lit}
                   className={cx(
                     'grid h-7 w-12 place-items-center rounded-full transition-colors',
-                    active ? 'bg-atmo/15 text-atmo' : 'text-ink-3'
+                    active ? 'text-atmo' : 'text-ink-3'
                   )}
                 >
                   <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2 : 1.7} />
-                </span>
+                </DockIcon>
                 <span
                   className={cx(
-                    'max-w-full truncate text-[10px] font-medium leading-tight',
+                    'lg-dock__label max-w-full truncate text-[10px] font-medium leading-tight',
                     active ? 'text-ink' : 'text-ink-4'
                   )}
                 >
