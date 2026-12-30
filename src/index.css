@@ -29,5 +29,6 @@
 @import "./styles/workspace.css";
 @import "./styles/welcome.css";
 @import "./globals.css";
-@import "./styles/explore-shell.css";
+/* Explore-only sheets (explore-shell.css, explore-worlds.css) load with the
+   lazy Explore route via explore-utilities.css, not eagerly here. */
 @import "./styles/worlds.css";

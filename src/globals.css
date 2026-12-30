@@ -59,6 +59,21 @@
   transform: translateY(1px);
 }
 
+/* Shared button feedback extracted from the Explore shell when that sheet
+   moved behind the lazy Explore route: the workspace and welcome surfaces
+   are eager, so their hover/press treatment must not wait for Explore CSS. */
+@media (hover: hover) and (pointer: fine) {
+  .lg-btn:hover:enabled {
+    filter: brightness(1.1);
+    box-shadow: inset 0 1px 3px #fffa, 0 6px 26px #a3c0ff40;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-nova-motion='reduced']) :is(.cosmora-button, .cosmora-actions button, .nova-btn, .welcome-screen__topics button):active:enabled {
+    scale: .97;
+  }
+}
+
 /* Retained for components that still place a soft planetary rim glow. */
 .planetary-atmospheric-glow {
   position: relative;
