@@ -117,7 +117,7 @@ function detect(userMode: PerformanceMode, batteryLow: boolean): Detection {
 
 export function AutoPerformanceProvider({ children }: { children: ReactNode }) {
   const [userMode, setUserMode] = useState<PerformanceMode>(readSavedUserMode);
-  const [batteryLow, setBatteryLow] = useState(false);
+  const batteryLowRef = useRef(false);
   const [level, setLevel] = useState<SitePerformanceLevel | null>(null);
   const [info, setInfo] = useState<Omit<AutoPerformanceInfo, 'level' | 'userMode'>>(() => ({
     ceiling: null,
@@ -150,6 +150,7 @@ export function AutoPerformanceProvider({ children }: { children: ReactNode }) {
 
     const refresh = () => {
       if (disposed) return;
+      const batteryLow = batteryLowRef.current;
       const { signals, reason } = detect(userMode, batteryLow);
       const { ceiling, reasons } = specCeiling(signals);
       if (!governorRef.current) governorRef.current = createRuntimeGovernor(ceiling);
@@ -170,7 +171,12 @@ export function AutoPerformanceProvider({ children }: { children: ReactNode }) {
     };
 
     const onBattery = () => {
-      if (battery) setBatteryLow(battery.level <= 0.2 && !battery.charging);
+      if (disposed || !battery) return;
+      const low = battery.level <= 0.2 && !battery.charging;
+      if (low === batteryLowRef.current) return;
+      // Resize and network callbacks must see this change before the next render.
+      batteryLowRef.current = low;
+      refresh();
     };
     if (typeof nav.getBattery === 'function') {
       nav.getBattery().then((b) => {
@@ -201,28 +207,7 @@ export function AutoPerformanceProvider({ children }: { children: ReactNode }) {
         battery.removeEventListener?.('chargingchange', onBattery);
       }
     };
-    // batteryLow changes flow back through state, not through this effect:
-    // `detect` reads it via the refresh closure registered below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userMode]);
-
-  /* Battery state is a signal, so a change re-runs detection. Kept separate
-   * so the battery object itself is only fetched once above. */
-  useEffect(() => {
-    if (levelRef.current === null) return;
-    const { signals, reason } = detect(userMode, batteryLow);
-    const { ceiling, reasons } = specCeiling(signals);
-    governorRef.current?.setCeiling(ceiling);
-    if (userMode === 'optimized') applyLevel('eco');
-    else if (governorRef.current) applyLevel(governorRef.current.level);
-    setInfo((prev) => ({
-      ...prev,
-      ceiling,
-      batteryLow,
-      reason: reasons.length > 0 ? `${reason} • ${reasons.join(' • ')}` : reason,
-    }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [batteryLow]);
 
   /* Publish: <html> dataset for CSS/diagnostics + the module-level bus. */
   useEffect(() => {

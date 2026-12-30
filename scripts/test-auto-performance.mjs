@@ -5,12 +5,18 @@
  * spec ceilings from GPU tier + network + battery, the runtime governor's
  * hysteresis (quick demotion, patient promotion, cooldown), the tier clamp
  * mapping used by the 3D device hook, and the level publication bus that
- * the glass lens subscribes to.
+ * the glass lens subscribes to. Also mounts the real provider and 3D hook
+ * to exercise browser signals and manual modes across React renders.
  *
  * Run: node --import tsx --test --test-force-exit scripts/test-auto-performance.mjs
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { resetWebGLProbeCache, useDevicePerformance } from '../src/hooks/useDevicePerformance.ts';
+import { AutoPerformanceProvider, useAutoPerformance } from '../src/performance/AutoPerformance.tsx';
 import {
   createRuntimeGovernor,
   getSitePerformanceLevel,
@@ -126,4 +132,126 @@ test('level publication notifies subscribers and unsubscribing is clean', () => 
   assert.deepEqual(seen, ['lite', 'eco'], 'no notifications after unsubscribe');
   // Leave the shared bus at a neutral level for any later consumer.
   publishSitePerformanceLevel('balanced');
+});
+
+async function mountProvider(t, level = 0.8) {
+  const { window } = new JSDOM('<div id="root"></div>', { url: 'https://example.test/' });
+  const { document, navigator, EventTarget, Event } = window;
+  const battery = Object.assign(new EventTarget(), { level, charging: false });
+  const connection = Object.assign(new EventTarget(), { effectiveType: '4g' });
+  const getBattery = t.mock.fn(async () => battery);
+  Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 });
+  Object.assign(navigator, { connection, getBattery, deviceMemory: 16 });
+  window.matchMedia = () => ({ matches: window.innerWidth <= 768 });
+  window.HTMLCanvasElement.prototype.getContext = () => ({
+    getExtension: name => name === 'WEBGL_debug_renderer_info' ? { UNMASKED_RENDERER_WEBGL: 1 } : null,
+    getParameter: () => 'NVIDIA GeForce RTX 3070',
+  });
+
+  const globals = {
+    window, document, navigator, IS_REACT_ACT_ENVIRONMENT: true,
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+  };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  const previousLevel = getSitePerformanceLevel();
+  let root;
+  t.after(async () => {
+    await act(() => root?.unmount());
+    resetWebGLProbeCache();
+    if (previousLevel) publishSitePerformanceLevel(previousLevel);
+    window.close();
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else delete globalThis[key];
+    }
+  });
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  resetWebGLProbeCache();
+  let info, device;
+  function Probe() {
+    info = useAutoPerformance();
+    device = useDevicePerformance();
+    return null;
+  }
+  root = createRoot(document.getElementById('root'));
+  await act(async () => root.render(createElement(AutoPerformanceProvider, null, createElement(Probe))));
+  return {
+    get info() { return info; },
+    get device() { return device; },
+    getBattery,
+    async signal(target, type, changes) {
+      await act(async () => {
+        Object.assign(target, changes);
+        target.dispatchEvent(new Event(type));
+      });
+    },
+    battery, connection, window,
+  };
+}
+
+test('provider keeps the low-battery cap across debounced resizes and charging changes', async t => {
+  const view = await mountProvider(t);
+  const { battery, window, signal } = view;
+  assert.equal(view.info.ceiling, 'ultra');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await signal(battery, 'levelchange', { level: 0.2 });
+  assert.equal(view.info.level, 'lite');
+  assert.equal(getSitePerformanceLevel(), 'lite');
+  assert.equal(window.document.documentElement.dataset.performance, 'lite');
+  for (const width of [600, 1200]) {
+    await signal(window, 'resize', { innerWidth: width });
+    await act(() => t.mock.timers.tick(250));
+    assert.equal(view.info.isMobile, width === 600);
+    assert.equal(view.info.batteryLow, true);
+    assert.equal(view.info.ceiling, 'lite');
+  }
+  assert.match(view.info.reason, /battery low/i);
+  await signal(battery, 'chargingchange', { charging: true });
+  assert.equal(view.info.batteryLow, false);
+  assert.equal(view.info.ceiling, 'ultra');
+  assert.equal(view.info.level, 'lite', 'the governor still promotes gradually');
+  await signal(battery, 'chargingchange', { charging: false });
+  assert.equal(view.info.ceiling, 'lite');
+  await signal(battery, 'levelchange', { level: 0.21 });
+  assert.equal(view.info.ceiling, 'ultra');
+  assert.equal(view.getBattery.mock.callCount(), 1);
+});
+
+test('provider restores the battery cap when a slow connection recovers', async t => {
+  const view = await mountProvider(t);
+  const { battery, connection, signal } = view;
+  await signal(battery, 'levelchange', { level: 0.1 });
+  await signal(connection, 'change', { effectiveType: '2g' });
+  assert.equal(view.info.ceiling, 'eco');
+  await signal(connection, 'change', { effectiveType: '4g' });
+  assert.equal(view.info.effectiveType, '4g');
+  assert.equal(view.info.ceiling, 'lite');
+  assert.equal(view.info.batteryLow, true);
+});
+
+test('provider respects manual modes and does not restore a stale cap after charging', async t => {
+  const view = await mountProvider(t, 0.1);
+  const { battery, connection, signal } = view;
+  assert.equal(view.info.level, 'lite');
+  await act(async () => view.device.setUserMode('optimized'));
+  await signal(connection, 'change', { effectiveType: '3g' });
+  assert.equal(view.info.userMode, 'optimized');
+  assert.equal(view.info.level, 'eco');
+  assert.equal(view.device.gpuTier, 'tier-0');
+
+  await act(async () => view.device.setUserMode('high'));
+  assert.equal(view.info.userMode, 'high');
+  assert.equal(view.device.gpuTier, 'tier-3');
+  await signal(battery, 'chargingchange', { charging: true });
+  await signal(connection, 'change', { effectiveType: '4g' });
+  assert.equal(view.info.batteryLow, false);
+  assert.equal(view.info.ceiling, 'ultra');
+  assert.equal(view.device.gpuTier, 'tier-3');
+
+  await act(async () => view.device.setUserMode('auto'));
+  assert.equal(view.info.userMode, 'auto');
+  assert.equal(view.info.level, 'lite');
+  assert.equal(view.device.gpuTier, 'tier-1');
 });
