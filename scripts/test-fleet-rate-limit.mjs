@@ -91,6 +91,25 @@ test('different clients get different buckets, and the scope is stated', async (
   assert.equal(passed, true, 'a different IP starts with a fresh bucket');
 });
 
+test('retry headers use the limiter clock and report the full remaining window', async () => {
+  let now = 1_000_000;
+  const store = new MemoryStore({}, () => now);
+  const limiter = createFleetRequestLimiter({
+    keyPrefix: 'clock-test',
+    rule: { limit: 1, windowMs: 60_000 },
+    store,
+    now: () => now,
+  });
+
+  await limiter({ ip: '192.0.2.20' }, fakeResponse(), () => {});
+  const refused = fakeResponse();
+  await limiter({ ip: '192.0.2.20' }, refused, () => {});
+
+  assert.equal(refused.state.status, 429);
+  assert.equal(refused.state.headers['ratelimit-reset'], '60');
+  assert.equal(refused.state.headers['retry-after'], '60');
+});
+
 test('an unreachable store fails open and says it degraded', async () => {
   const broken = {
     async increment() {
