@@ -55,6 +55,20 @@ test('P8D-2: Route CSS split keeps eager index.css <= 220 KB and ChatSurface <= 
     'Explore CSS chunk must emit Explore Tailwind utilities on demand',
   );
 
+  const newsCss = files.find((f) => /^workspace-news-.*\.css$/.test(f));
+  assert.ok(newsCss, 'news controls and ticker must have their own CSS chunk');
+  const newsCssText = readFileSync(join(assetsDir, newsCss), 'utf8');
+  const indexCssText = readFileSync(join(assetsDir, indexCss), 'utf8');
+  for (const selector of ['.nova-news-hub', '.nova-news-search', '.nova-news-ticker__progress']) {
+    assert.ok(newsCssText.includes(selector), `news chunk must retain ${selector}`);
+    assert.ok(!indexCssText.includes(selector), `${selector} must not be in eager CSS`);
+  }
+  assert.match(newsCssText, /prefers-reduced-motion:\s*reduce/, 'news ticker retains reduced-motion rules');
+  assert.ok(!readFileSync('dist/index.html', 'utf8').includes(newsCss), 'news styles must not load at startup');
+  const indexJs = files.find((f) => /^index-.*\.js$/.test(f));
+  assert.ok(indexJs && readFileSync(join(assetsDir, indexJs), 'utf8').includes(newsCss),
+    'the entry must reference news CSS for on-demand loading');
+
   const forgeCss = files.find((f) => /^(?:ForgeSurfaceRoute|hypothesis-forge)-.*\.css$/.test(f));
   assert.ok(forgeCss, 'lazy hypothesis-forge-*.css chunk must exist');
 

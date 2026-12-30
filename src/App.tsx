@@ -37,8 +37,14 @@ const SearchSurface = lazyWithRetry(() => import('./workspace/search/SearchSurfa
 const SettingsSurface = lazyWithRetry(() => import('./workspace/settings/SettingsSurface'));
 
 const ChatSurface = lazyWithRetry(() => import('./workspace/chat/ChatSurface'));
-// The news surface fetches two feeds; keep it out of the workspace entry chunk.
-const NewsSurface = lazyWithRetry(() => import('./workspace/news/NewsSurface'));
+// Load news-only styles alongside the lazy route; wait for both before rendering.
+const NewsSurface = lazyWithRetry(async () => {
+  const [surface] = await Promise.all([
+    import('./workspace/news/NewsSurface'),
+    import.meta.env ? import('./styles/workspace-news.css') : Promise.resolve(),
+  ]);
+  return surface;
+});
 
 // Astronomy modules: one lazy chunk each, so a reader who never opens a module
 // never downloads its surface.
