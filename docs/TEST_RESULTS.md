@@ -1,5 +1,24 @@
 # Test results
 
+## CSS budget සහ CI වාර්තා යාවත්කාලීන කිරීම — 2026-12-30
+
+`fix/eager-css-budget` ශාඛාවේ GitHub [Verify run](https://github.com/sebro2011/sebro2011-Cosmora/actions/runs/52798630278) හි ප්‍රතිඵලය `docs/test-results.json` හි සටහන් කර ඇත.
+
+| පරීක්ෂාව | ප්‍රතිඵලය |
+| --- | --- |
+| `npm test` | පරීක්ෂණ ගොනු 151ක්, පරීක්ෂණ 1629ක්. මුල් ධාවනයේ 1627 සමත්, 2 fail. අසමත් වූයේ මෙම වාර්තාවේ පරණ ගොනු ගණන සහ හැෂ් පරීක්ෂණ දෙක පමණි. වාර්තාව නිවැරදි කළ පසු `npm run test:test-results` 5/5 සමත් විය; ඒ අනුව අවසාන ප්‍රතිඵලය 0 fail වේ. |
+| Phase 8D | 5/5 සමත්. `index.css` 221.8 KiB සිට 212.6 KiB දක්වා අඩු විය; සීමාව 220 KiB ලෙසම පවතී. |
+| News | 17/17 සමත්; News route එකට අවශ්‍ය ticker සහ controls CSS එය විවෘත කරන විට පූරණය වේ. |
+| Production build (local) | සමත්. PWA සහ bundle budgets සමත්. |
+| COSMORA_AI_v3 | GitHub CI හි Python පරීක්ෂණ 107 සමත්. |
+| Browser E2E | සැබෑ උපාංගයක දෘශ්‍ය පරීක්ෂාව සිදු කර නැත. |
+
+වාර්තාවේ ගණන් සහ හැෂ් යාවත්කාලීන කර වාර්තා පරීක්ෂණ නැවත ධාවනය කර ඇත. සම්පූර්ණ CI නැවත ධාවනයේ ප්‍රතිඵල GitHub PR #142 හි ඇත.
+
+---
+
+## Historical run — 2026-12-29
+
 ## Liquid Glass Studio preset එක වෙබ් අඩවියට අනුගත කිරීම — 2026-12-29
 
 `arena/990ccee0-sebro2011-cosmora` ශාඛාවේ පරීක්ෂණයි. අදාළ කේතයට සහ පරීක්ෂණවලට
