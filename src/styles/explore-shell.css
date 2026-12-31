@@ -199,15 +199,13 @@
   box-shadow: inset 0 2px 5px #03091f40, 0 1px #fff1;
 }
 .explore-space option { background-color: #101c36; color: white; }
+/* The shared .lg-btn hover and the cross-surface press scale live in
+   globals.css now that this sheet loads with the lazy Explore route: the
+   eager workspace/welcome surfaces keep that feedback without Explore CSS. */
 @media (hover: hover) and (pointer: fine) {
-  :is(.cosmora-primary,.cosmora-ask,.cosmora-secondary,.lg-btn,.cosmora-menu-button):hover:enabled {
+  :is(.cosmora-primary,.cosmora-ask,.cosmora-secondary,.cosmora-menu-button):hover:enabled {
     filter: brightness(1.1);
     box-shadow: inset 0 1px 3px #fffa, 0 6px 26px #a3c0ff40;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-nova-motion='reduced']) :is(.cosmora-button, .cosmora-actions button, .nova-btn, .welcome-screen__topics button):active:enabled {
-    scale: .97;
   }
 }
 

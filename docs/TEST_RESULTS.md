@@ -1,5 +1,35 @@
 # Test results
 
+## CSS කාර්යසාධන සීමාව නිවැරදි කිරීම (CI #214) — 2026-12-30
+
+`arena/43d659d7-sebro2011-cosmora` ශාඛාවේ පරීක්ෂණයි. අදාළ කේතයට ගැලපෙන
+හැෂ් අගයන් `docs/test-results.json` හි ඇත (0 fail).
+
+2026-12-30 දෛනික පරීක්ෂණ වාර්තාවේ තහවුරු වූ එකම දෝෂය වූ CSS Performance
+Budget අසමත් වීම (`eager index.css` 221.8 KiB > 220 KiB) නිවැරදි කළා.
+Explore මාර්ගයට පමණක් අයත් `explore-shell.css` සහ `worlds.css` හි planet
+selector / Moon planner කොටස, කලින් සිටම lazy වූ Explore පැකේජය
+(`explore-utilities.css`) වෙත ගෙන ගියා. Shared sound-control සහ
+welcome-screen අධිලේඛන eager ලෙසම තබා ඇති අතර, Explore පැකේජයෙන් ඉවත් වූ
+cross-surface button ක්‍රියාකාරකම් දෙක (`.lg-btn` hover සහ press scale)
+`globals.css` වෙත ගෙන ගිය නිසා workspace සහ welcome තිරවල පෙනුම වෙනස් වී
+නැත. දැන් eager CSS 204.2 KiB කි.
+
+| පරීක්ෂාව | ප්‍රතිඵලය |
+| --- | --- |
+| `npm test` | ගොනු 151ක් හා පරීක්ෂණ 1626ක්. මුල් ධාවනයේ අසමත් වූයේ වාර්තාවේ ගණන/හැෂ් පරීක්ෂණ 2කි; වාර්තාව යාවත්කාලීන කළ පසු `npm run test:test-results` නැවත සමත්ය. අවසාන අසමත් ගණන 0 fail වේ. |
+| `npm run test:phase8d` | පරීක්ෂණ 5ම සමත්. eager CSS 204.2 KiB (සීමාව 220 KiB). |
+| `npm run build` | සමත්. Entry JS gzip 104.2 kB (සීමාව 120 kB), මුළු CSS gzip 104.0 kB (සීමාව 130 kB), PWA පෙර ගබඩාව 4.27 MiB. |
+| `npm run check:bundle` | `api/index.js` server කේතය සමඟ සමගාමී බව තහවුරු කළා. |
+| `npm audit --audit-level=high` | සමත් — high තීව්‍රතාවයේ අවදානම් නැත. මධ්‍යම තීව්‍රතාවයේ අවදානමක් (`minimatch`) එකක් ඉතිරිව ඇත. |
+| `npm run test:python` | `COSMORA_AI_v3` පරීක්ෂණ 107ම සමත් (අතථ්‍ය පරිසරයක). |
+| සජීවී අඩවිය | `cosmorax.vercel.app` නැවත පරීක්ෂා කළ විට ක්‍රියාත්මක විය. Production එක තවමත් `24e8a0c` commit එකයි; මෙම නිවැරදි කිරීම merge කර deploy කළ පසු කාර්යගත වේ. |
+| Browser E2E / සැබෑ උපාංග FPS සහ බැටරිය | මෙම පරිසරයේ ධාවනය කළේ නැත — NOT MEASURED. |
+
+මෙම නිවැරදි කිරීම කොටස් කර ඇති අතර, merge හෝ deploy කර නැත.
+
+---
+
 ## Liquid Glass Studio preset එක වෙබ් අඩවියට අනුගත කිරීම — 2026-12-29
 
 `arena/990ccee0-sebro2011-cosmora` ශාඛාවේ පරීක්ෂණයි. අදාළ කේතයට සහ පරීක්ෂණවලට
