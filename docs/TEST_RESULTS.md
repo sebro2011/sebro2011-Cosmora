@@ -1,5 +1,30 @@
 # Test results
 
+## යැපුම් ආරක්ෂක යාවත්කාලීනය — 2026-12-31
+
+`arena/1a14715c-sebro2011-cosmora` ශාඛාවේ ධාවනයයි. පෙර තිබූ `ws` high උපදෙස් 1ක් සහ
+moderate 5ක් යැපුම් යාවත්කාලීනයෙන් පසු 0 vulnerabilities විය. ගණන් සහ හැෂ්
+`docs/test-results.json` හි සටහන් කර ඇත (0 fail).
+
+| පරීක්ෂාව | ප්‍රතිඵලය |
+| --- | --- |
+| `npm test` | පරීක්ෂණ ගොනු 151ක්, පරීක්ෂණ 1629ක්. මුල් ධාවනයේ අසමත් වූයේ මෙම වාර්තාවේ පැරණි හැෂ් පරීක්ෂාව පමණි; වාර්තාව යාවත්කාලීන කළ පසු `npm run test:test-results` 5/5 සමත් විය. ඒ අනුව අවසාන ප්‍රතිඵලය 0 fail වේ. |
+| `npm audit` | 0 vulnerabilities (පෙර: `ws` high 1ක් + moderate 5ක්). |
+| `npm ci` | ලොක්ෆයිලයෙන් පැකේජ 850ක් ස්ථාපනය විය; `ERESOLVE` නැත. |
+| `npm run lint` | සමත් (`tsc --noEmit` + ESLint). |
+| `npm run build` | සමත්. PWA `generateSW` (glob 15 මාර්ගය) precache 160ක්, 4.27 MiB; bundle budgets සමත්. |
+| `npm run test:security-headers` / `test:hygiene` / `test:process-guards` / `test:rate-limit` | 14 / 10 / 8 / 9 සමත්. |
+| COSMORA_AI_v3 | GitHub CI හි Python පරීක්ෂණ 107 සමත්. |
+| Browser E2E | සැබෑ උපාංගයක දෘශ්‍ය පරීක්ෂාව සිදු කර නැත — NOT MEASURED. |
+
+`ws` 8.23.0 → 8.23.4 (CVSS 7.5 DoS උපදෙස් හතරක්), `glob` override 14.0.6 → 15.0.20,
+`minimatch` override 11.0.8 → 11.0.31. CI හි යැපුම් දොරටුව `--audit-level=high` සිට
+`--audit-level=moderate` දක්වා තද කර ඇත.
+
+---
+
+## Historical run — 2026-12-30
+
 ## CSS budget සහ CI වාර්තා යාවත්කාලීන කිරීම — 2026-12-30
 
 `fix/eager-css-budget` ශාඛාවේ GitHub [Verify run](https://github.com/sebro2011/sebro2011-Cosmora/actions/runs/52798630278) හි ප්‍රතිඵලය `docs/test-results.json` හි සටහන් කර ඇත.

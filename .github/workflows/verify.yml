@@ -78,8 +78,13 @@ jobs:
             exit 1
           fi
 
-      - name: Dependency audit (high and above)
-        run: npm audit --audit-level=high
+      # Was --audit-level=high, which let five moderates sit in the tree behind a
+      # green check while a high (`ws`, four DoS advisories) went unnoticed on
+      # main. The tree is at zero advisories at every level as of 2026-12-31, so
+      # the stricter gate costs nothing and any new moderate has to be dealt
+      # with — by bumping, or by an explicit `overrides` entry with a reason.
+      - name: Dependency audit (moderate and above)
+        run: npm audit --audit-level=moderate
 
   # COSMORA_AI_v3 is a separate Python research tree with its own pinned
   # requirements. Nothing ran it in CI, so its 107 tests were a claim in a
