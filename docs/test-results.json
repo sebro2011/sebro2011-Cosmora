@@ -1,10 +1,10 @@
 {
-  "generated": "2026-12-29",
-  "branch": "arena/990ccee0-sebro2011-cosmora",
-  "suites": 150,
-  "tests": 1622,
+  "generated": "2026-12-30",
+  "branch": "fix/eager-css-budget",
+  "suites": 151,
+  "tests": 1629,
   "fail": 0,
   "python_tests": 107,
-  "chain_sha256": "2a504abece877bd98d9b1dd4b0497483680bad2a863dafb35d5710df48deb569",
-  "source_sha256": "da93a9eaa564228090b53a6d3eee7b1ef2c227befed23706fc176cb4ca3e1520"
+  "chain_sha256": "4ee1c3b81f8bcdce033a9be86f6a6811dffbae967e92e285ee2f1f81a5982d7b",
+  "source_sha256": "5ee807dcbd0d364a07d7a1567722ac40a46987d8c4ce2184330f3ee441ea9c8f"
 }
