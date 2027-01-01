@@ -3,6 +3,50 @@
 Newest first. Every entry states what changed, which files, and how it was verified.
 Nothing here is a plan; if it was not executed it is not listed.
 
+## 2026-12-31 — Dependency security update: the `ws` DoS advisories and five transitives
+
+### What changed
+
+- **`ws` 8.23.0 → 8.23.4.** Four advisories in one package, all denial of
+  service against a frame parser, all CVSS 7.5: retained backing buffers
+  (GHSA-rx28-c24h-x234), an uncaught `TypeError` while parsing frames
+  (GHSA-w7p6-25gg-jppr), decompression that kept running after the payload limit
+  was exceeded (GHSA-8862-65x6-997w), and event-loop blocking during frame
+  parsing (GHSA-25qv-j4h4-x525). Bumping the direct dependency alone would not
+  have been enough — `@google/genai` declares `ws ^8.18.0`, so the vulnerable
+  build was also reachable through the model SDK. The bumped range resolves to a
+  single hoisted `8.23.4` that satisfies both.
+- **`glob` override 14.0.6 → 15.0.20.** Four advisories, one of which is a real
+  path-containment bypass (`includeChildMatches:false` built from an unescaped
+  directory name leaks ignored children). Only `workbox-build` consumes it — the
+  service-worker generator — so the exposure is the build, not the served app,
+  but it is the tool that decides which files end up in the precache. `glob@15`
+  still ships a CommonJS export, so `workbox-build`'s `require` path is intact.
+- **`minimatch` override 11.0.8 → 11.0.31** (two moderate CPU/memory DoS:
+  GHSA-p9q2-3w37-w9wr, GHSA-69rp-mmxg-f33g), which also drags
+  `@isaacs/nonrecursive-glob-match` to 1.1.15.
+- **`api/index.js` regenerated.** The committed Vercel bundle inlines
+  `package.json`, so the bump shows up there. `npm run build:api` was run and the
+  result committed; CI's in-sync check depends on it.
+- **CI's dependency gate tightened** from `npm audit --audit-level=high` to
+  `--audit-level=moderate` (`.github/workflows/verify.yml`). The tree is at zero
+  advisories at every level, so the stricter gate costs nothing today and stops
+  the next moderate regression from landing unnoticed.
+
+### Verified
+
+- `npm audit` — **0 vulnerabilities** (was 1 high + 5 moderate).
+- `npm ci` — lockfile installs, 850 packages, no `ERESOLVE`.
+- `npm run lint` — clean (`tsc --noEmit` + ESLint, on the overridden `minimatch`).
+- `npm run build` — production build plus PWA `generateSW` (the `glob@15` path):
+  160 precached entries, 4.27 MiB, no inline scripts; bundle inside budget.
+- `npm run test:security-headers` (14), `test:hygiene` (10),
+  `test:process-guards` (8), `test:rate-limit` (9) — all pass.
+- `npm test` — **1629 tests across 151 files, 0 fail** (the first pass failed only
+  the results-ledger hash check, which is the intended behaviour after a
+  `package.json` edit; `docs/test-results.json` and `docs/TEST_RESULTS.md` were
+  refreshed and `npm run test:test-results` then passed 5/5).
+
 ## 2026-12-28 — One device store: chat moves into the workspace tables
 
 ### What changed

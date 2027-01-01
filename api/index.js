@@ -23925,7 +23925,7 @@ var package_default = {
     three: "^0.183.0",
     tsx: "^4.21.0",
     vite: "^8.3.0",
-    ws: "^8.22.0"
+    ws: "^8.23.4"
   },
   devDependencies: {
     "@electric-sql/pglite": "^0.5.12",
@@ -23949,8 +23949,8 @@ var package_default = {
     "typescript-compat": "npm:typescript@^6.0.0"
   },
   overrides: {
-    glob: "^14.0.6",
-    minimatch: "^11.0.8",
+    glob: "^15.0.20",
+    minimatch: "^11.0.31",
     "@typescript-eslint/parser": {
       typescript: "$typescript-compat"
     },
