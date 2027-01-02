@@ -69,11 +69,12 @@ export function isDurableStore(store: GuardianStore): boolean {
 }
 
 export function createFleetRequestLimiter(options: FleetRequestLimitOptions): FleetRequestLimiter {
+  const now = options.now ?? Date.now;
   const selection = options.store
     ? { store: options.store, reason: 'Injected store (test or custom wiring).', missing: [] as string[] }
-    : createGuardianStore(options.env ?? process.env, { now: options.now });
+    : createGuardianStore(options.env ?? process.env, { now });
   const durable = isDurableStore(selection.store);
-  const fleet = createFleetRateLimiter(selection.store, { now: options.now, prefix: 'request' });
+  const fleet = createFleetRateLimiter(selection.store, { now, prefix: 'request' });
 
   const limiter = (async (
     req: RateLimitedRequest,
@@ -84,7 +85,7 @@ export function createFleetRequestLimiter(options: FleetRequestLimitOptions): Fl
     try {
       const decision = await fleet.check(`${options.keyPrefix}:ip:${clientKey(req)}`, options.rule);
       if (decision.degraded) scope = 'degraded';
-      const resetSeconds = Math.max(1, Math.ceil((decision.resetAt - Date.now()) / 1000));
+      const resetSeconds = Math.max(1, Math.ceil((decision.resetAt - now()) / 1000));
       res.setHeader('RateLimit-Limit', String(decision.limit));
       res.setHeader('RateLimit-Remaining', String(decision.remaining));
       res.setHeader('RateLimit-Reset', String(resetSeconds));
